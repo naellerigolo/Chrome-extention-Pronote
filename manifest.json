@@ -23,7 +23,7 @@
     },
     {
       "matches": ["https://*.index-education.net/pronote/*"],
-      "js": ["scanner.js"],
+      "js": ["shared/core.js", "scanner.js"],
       "run_at": "document_end",
       "all_frames": true
     }

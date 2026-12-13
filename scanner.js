@@ -200,7 +200,9 @@
     }
 
     function norm(s) {
-      return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+      // Apostrophes go too: PRONOTE writes "aujourd'hui" (ASCII or ’) and the matchers
+      // below compare against "aujourdhui".
+      return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/['\u2019\u02bc]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
     }
 
     const START_LONG = "travail a faire pour les prochains jours";
@@ -234,6 +236,8 @@
       if (t.startsWith("pour ")) t = t.slice(5).trim();
       if (!t) return false;
       if (t === "aujourdhui" || t === "demain" || t === "apres demain" || t === "apres-demain") return true;
+      // "Pour jeudi : apprendre la fable" inside a description is a sentence, not a heading.
+      if (/:\s*\S/.test(t) || t.length > 40) return false;
       return /^(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/.test(t);
     }
 
@@ -259,7 +263,9 @@
       for (const line of slice) {
         const n = norm(line);
         if (!n) continue;
-        if (NOISE_PREFIXES.some(p => n === p || n.startsWith(p))) continue;
+        // One-word labels ("fait", "vie", "notes", "compte") must be the whole line, or
+        // "Faites…", "Compte rendu…" and the subject "VIE DE CLASSE" are thrown away.
+        if (NOISE_PREFIXES.some(p => n === p || (p.includes(" ") && n.startsWith(p + " ")))) continue;
         // Deduplicate only consecutive identical lines to avoid dropping repeated subjects across days
         if (n === lastN) continue;
         cleaned.push(line);
@@ -268,152 +274,21 @@
       return cleaned;
     }
 
-    function parseHomeworkJSON(lines) {
-      const months = { janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12 };
-      const monthsAbbrev = { janv: 1, fevr: 2, fev: 2, mar: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, sept: 9, oct: 10, nov: 11, dec: 12, octo: 10 };
-      const days = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 0 };
-      const testWords = ["controle", "évaluation", "evaluation", "interrogation", "ds", "test", "quiz", "examen", "epreuve", "épreuve"];
-      const todayY = (new Date()).getFullYear();
-      const nrm = (s) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
-
-      function toISO(y, m, d) {
-        const yy = y < 100 ? 2000 + y : y;
-        return `${yy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      }
-      function nextWeekday(target) {
-        const d = new Date();
-        let diff = target - d.getDay();
-        if (diff <= 0) diff += 7;
-        d.setDate(d.getDate() + diff);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      }
-      function resolveDueDate(raw) {
-        let t = nrm(raw).replace(/\./g, "");
-        if (t.startsWith("pour ")) t = t.slice(5).trim();
-        // explicit date forms first
-        const dmy = t.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
-        if (dmy) { const d = parseInt(dmy[1], 10), m = parseInt(dmy[2], 10), y = dmy[3] ? parseInt(dmy[3], 10) : todayY; return toISO(y < 100 ? 2000 + y : y, m, d); }
-        const dm = t.match(/\b(\d{1,2})\s+([a-z]+)\b/);
-        if (dm) { const d = parseInt(dm[1], 10); let key = dm[2].replace(/[^a-z]/g, ""); const m = months[key] || monthsAbbrev[key]; if (m) return toISO(todayY, m, d); }
-        // relative keywords
-        if (/\baujourdhui\b/.test(t)) { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-        if (/\bdemain\b/.test(t)) { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-        if (/\bapres demain\b/.test(t) || /\bapres-demain\b/.test(t)) { const d = new Date(); d.setDate(d.getDate() + 2); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-        const day = t.match(/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/); if (day) return nextWeekday(days[day[1]]);
-        return "";
-      }
-
-      function isLikelySubjectHeader(line) {
-        const trimmed = line.trim(); if (!trimmed) return false;
-        const without = trimmed.replace(/[^\p{L}\p{N}\s\-:/]/gu, "");
-        const letters = [...without].filter(ch => /\p{L}/u.test(ch));
-        const upp = [...without].filter(ch => /[A-ZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸ]/.test(ch));
-        const upperRatio = letters.length ? (upp.length / letters.length) : 0;
-        if (upperRatio >= 0.6 && trimmed.length <= 60) return true;
-        if (/^(SPE|SPÉ|ARABE|FRANCAIS|FRANÇAIS|MATHS|MATHEMATIQUES|HISTOIRE|GEOGRAPHIE|PHYSIQUE|CHIMIE|NSI|ANGLAIS|ESPAGNOL|CHECK IN|SUPPORT)/i.test(trimmed)) return true;
-        if (/\bLV[1-3]\b/i.test(trimmed)) return true;
-        if (/^[\p{L}\s\-]+:/u.test(trimmed)) return true;
-        return false;
-      }
-
-      const merged = [];
-      for (let i = 0; i < lines.length; i++) {
-        const L = (lines[i] || "").trim(); if (!L) continue;
-        if (nrm(L) === "pour" && i + 1 < lines.length) { merged.push(`Pour ${String(lines[i + 1] || "").trim()}`); i++; }
-        else { merged.push(L); }
-      }
-
-      const itemsA = [];
-      let currentDue = ""; let curSubject = ""; let curNotes = [];
-      const flushA = () => {
-        if (!currentDue) { curSubject = ""; curNotes = []; return; }
-        if (!curSubject && curNotes.length === 0) return;
-        const text = curNotes.join(" ").trim();
-        const isTest = testWords.some(w => nrm(text).includes(nrm(w)));
-        itemsA.push({ subject: (curSubject || "").trim(), dueDate: currentDue, type: isTest ? "test" : "homework", notes: text });
-        curSubject = ""; curNotes = [];
-      };
-
-      for (let i = 0; i < merged.length; i++) {
-        const raw = merged[i].trim(); if (!raw) continue;
-        const n = nrm(raw);
-        if (n.startsWith("pour ")) { flushA(); currentDue = resolveDueDate(raw) || currentDue; continue; }
-        if (!currentDue) continue;
-        if (isLikelySubjectHeader(raw)) { flushA(); curSubject = raw; continue; }
-        if (n === "jai termine" || n === "j'ai termine" || n === "non fait" || n === "fait") continue;
-        if (!curSubject) curSubject = raw; else curNotes.push(raw);
-      }
-      flushA();
-
-      if (itemsA.length > 0) {
-        console.info("[PRONOTE planner] Pass A items:", itemsA.length);
-        return itemsA;
-      }
-
-      const itemsB = [];
-      let curDue = ""; let bucket = [];
-      const pushParagraphItems = () => {
-        if (!curDue) { bucket = []; return; }
-        const paras = [];
-        let acc = [];
-        for (const line of bucket) {
-          if (nrm(line) === "") { if (acc.length) { paras.push(acc); acc = []; } }
-          else acc.push(line);
-        }
-        if (acc.length) paras.push(acc);
-
-        for (const para of paras) {
-          if (!para.length) continue;
-          const subject = para[0].trim();
-          const notes = para.slice(1).join(" ").trim();
-          const text = (subject + (notes ? " " + notes : "")).trim();
-          const isTest = testWords.some(w => nrm(text).includes(nrm(w)));
-          itemsB.push({
-            subject: normalizeSubjectName(subject.length > 60 ? subject.slice(0, 60) : subject),
-            dueDate: curDue,
-            type: isTest ? "test" : "homework",
-            notes
-          });
-        }
-        bucket = [];
-      };
-
-      for (let i = 0; i < merged.length; i++) {
-        const raw = merged[i].trim(); if (!raw) continue;
-        const n = nrm(raw);
-        if (n.startsWith("pour ")) { pushParagraphItems(); curDue = resolveDueDate(raw) || curDue; continue; }
-        if (!curDue) continue;
-        if (n === "jai termine" || n === "j'ai termine" || n === "non fait" || n === "fait") continue;
-        bucket.push(raw);
-      }
-      pushParagraphItems();
-
-      console.info("[PRONOTE planner] Pass B items:", itemsB.length);
-      return itemsB;
-    }
-
-    // New: parse items based on the same heading/subject grouping used for TXT formatting.
+    // Parses items from the page's heading / subject / description grouping.
     function parseHomeworkFromChunk(lines) {
       const items = [];
       // Local helpers and dictionaries
       const months = { janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12 };
       const monthsAbbrev = { janv: 1, fevr: 2, fev: 2, mar: 3, avr: 4, mai: 5, juin: 6, juil: 7, aout: 8, sept: 9, oct: 10, nov: 11, dec: 12, octo: 10 };
       const days = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 0 };
-      const testWords = ["controle", "évaluation", "evaluation", "interrogation", "ds", "test", "quiz", "examen", "epreuve", "épreuve"];
-      const isDueHeading = (line) => {
-        let n = norm((line || "").replace(/[\s]+/g, ' ').trim()).replace(/[.!:]+$/, "");
-        if (n.startsWith("pour ")) n = n.slice(5).trim();
-        if (!n) return false;
-        if (n === "aujourdhui" || n === "demain" || n === "apres demain" || n === "apres-demain") return true;
-        if (/^(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/.test(n)) return true;
-        return false;
-      };
+      const isDueHeading = (line) => isLikelyDueHeading(norm((line || "").replace(/[\s]+/g, ' ').trim()));
       function resolveHeadingDate(raw) {
         let t = norm((raw || "").replace(/[.!:]+$/, ""));
         if (t.startsWith("pour ")) t = t.slice(5).trim();
         if (!t) return "";
         // explicit dates first
-        const dm = t.match(/\b(\d{1,2})\s+([a-z]+)\b/);
+        // "1er" is how French writes the first of the month ("vendredi 1er janvier").
+        const dm = t.match(/\b(\d{1,2})(?:er)?\s+([a-z]+)\b/);
         const dmy = t.match(/\b(\d{1,2})[\\/-](\d{1,2})(?:[\\/-](\d{2,4}))?\b/);
         function toISO(y, m, d) { const yy = y < 100 ? 2000 + y : y; return `${yy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
         // When no year is written, pick the year that keeps the due date in the future
@@ -429,31 +304,41 @@
         if (t === "apres demain" || t === "apres-demain") { const d = new Date(); d.setDate(d.getDate() + 2); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
         // weekday alone => next occurrence
         function nextWeekday(target) { const d = new Date(); let diff = target - d.getDay(); if (diff <= 0) diff += 7; d.setDate(d.getDate() + diff); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-        const wd = t.match(/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/); if (wd && !/\b\d{1,2}\b/.test(t)) return nextWeekday(days[wd[1]]);
+        const wd = t.match(/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b/); if (wd && !/\b\d{1,2}(?:er)?\b/.test(t)) return nextWeekday(days[wd[1]]);
         // forms like 'jeudi 30 oct.' or '30 oct.' handled above
         return "";
       }
-      const isSubjectLike = (line) => {
-        const t = (line || "").trim(); if (!t) return false;
-        if (/https?:\/\//i.test(t)) return false;
-        if (isKnownSubjectName(t)) return true;
+      // Why a line reads as a subject header: 'known' (catalogue name, known pattern or
+      // "Name:") or 'caps' (an unknown all-caps line, the weakest signal); '' if not.
+      const isSubjectLike = (line) => !!subjectKind(line);
+      const subjectKind = (line) => {
+        const t = (line || "").trim(); if (!t) return '';
+        if (/https?:\/\//i.test(t)) return '';
+        if (isKnownSubjectName(t)) return 'known';
         // Exclude generic action/assignment lines that can be all-caps (e.g., AND ANNOTATE, READ, HOMEWORK)
         const stop = /^(and\s+annotate|annotate|read|homework|quiz|test|evaluation|évaluation|controle|contrôle|ds|examen|epreuve|épreuve|pages?\b)/i;
-        if (stop.test(t)) return false;
+        if (stop.test(t)) return '';
         // Known subjects and patterns
-        if (/^(SPE|SPÉ|FRANCAIS|FRANÇAIS|ANGLAIS|EPS|HISTOIRE|GEOGRAPHIE|GÉOGRAPHIE|ESPAGNOL|ARABE|NSI|PHYSIQUE|CHIMIE|LV\d)/i.test(t)) return true;
+        // The stem must end the word ("Spectres…" is not SPE) and the line must not read as a sentence.
+        if (!looksLikeSentence(t) && /^(SPE|SPÉ|FRANCAIS|FRANÇAIS|ANGLAIS|EPS|HISTOIRE|GEOGRAPHIE|GÉOGRAPHIE|ESPAGNOL|ARABE|NSI|PHYSIQUE|CHIMIE|LV\d)(?=$|[\s\-:(])/i.test(t)) return 'known';
         // Headers ending with colon
-        if (/^[\p{L}\s\-]+:$/u.test(t)) return true;
-        // All-caps heuristic only if it looks like a subject (multiple words, not starting with a number or bullet)
-        if (!/^([\d•]|-)/.test(t)) {
-          const words = t.split(/\s+/).filter(Boolean);
-          const letters = (t.match(/[\p{L}]/gu) || []).length;
-          const upp = (t.match(/[A-ZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸ]/g) || []).length;
-          const ratio = letters ? (upp / letters) : 0;
-          if (words.length >= 2 && ratio >= 0.7 && t.length <= 70) return true;
-        }
-        return false;
+        if (/^[\p{L}\s\-]+:$/u.test(t)) return 'known';
+        return looksLikeAllCapsSubject(t) ? 'caps' : '';
       };
+      // Unknown subject names are short capitalised names (several words, no leading number
+      // or bullet). Reminders written in capitals ("NE PAS OUBLIER LA BLOUSE", "RAPPEL…")
+      // carry a negation, an instruction or a reminder word, "!" or "?", or a bare number
+      // ("EXERCICES 3 ET 4"); subject names do not.
+      const CAPS_REMINDER_RE = /\b(ne|pas|oublier|oubliez|noubliez|apporter|apportez|amener|amenez|rendre|rendez|penser|pensez|prevoir|prevoyez|imprimer|imprimez|rappel|attention|important|urgent|bring|remember|forget|dont)\b/;
+      function looksLikeAllCapsSubject(t) {
+        if (/^([\d•]|-)/.test(t)) return false;
+        if (/[!?]/.test(t) || /\b\d+\b/.test(t) || CAPS_REMINDER_RE.test(norm(t))) return false;
+        const words = t.split(/\s+/).filter(Boolean);
+        const letters = (t.match(/[\p{L}]/gu) || []).length;
+        const upp = (t.match(/[A-ZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸ]/g) || []).length;
+        const ratio = letters ? (upp / letters) : 0;
+        return words.length >= 2 && ratio >= 0.7 && t.length <= 70;
+      }
 
       let i = 0; let curDue = "";
       let pendingActions = [];
@@ -483,7 +368,8 @@
         }
         // Action-only lines (e.g., AND ANNOTATE, READ) – attach to next subject
         if (isActionOnlySubjectName(raw)) { if (curDue) pendingActions.push(raw); i++; continue; }
-        if (isSubjectLike(raw) && curDue) {
+        const kind = subjectKind(raw);
+        if (kind && curDue) {
           let subject = raw.replace(/:\s*$/, '');
           const ciSub = isCheckIn(subject);
           let usePendingCheckin = false;
@@ -503,10 +389,18 @@
             buf.unshift(pendingCheckinNotes.join(' '));
             pendingCheckinNotes = [];
           }
+          // An unknown all-caps line with nothing under it is a reminder closing the entry
+          // above ("CALCULATRICE OBLIGATOIRE"), not a subject of its own.
+          const prev = items[items.length - 1];
+          if (kind === 'caps' && !buf.length && !pendingActions.length && prev && prev.dueDate === curDue) {
+            prev.notes = `${prev.notes || ''} ${raw}`.trim();
+            if (isTestText(raw)) prev.type = 'test';
+            continue;
+          }
           // Prepend pending action-only lines captured before the subject
           if (pendingActions.length) { buf.unshift(pendingActions.join(' • ')); pendingActions = []; }
           const text = buf.join(" ").trim();
-          const isTest = testWords.some(w => norm(text).includes(norm(w)) || norm(subject).includes(norm(w)));
+          const isTest = isTestText(text) || isTestText(subject);
           items.push({ subject: normalizeSubjectName(subject), dueDate: curDue, type: isTest ? "test" : "homework", notes: text });
           continue;
         }
@@ -520,51 +414,9 @@
       return items;
     }
 
-      function parseICSHomework(text) {
-        try {
-          const lines = String(text || '').split(/\r?\n/);
-          const items = [];
-          let ev = null;
-          const push = () => {
-            if (!ev) return;
-            const dateStr = (ev.DTSTART || '').replace(/[^0-9T]/g, '');
-            let ymd = '';
-            if (/^\d{8}T?/.test(dateStr)) {
-              const y = dateStr.slice(0, 4), m = dateStr.slice(4, 6), d = dateStr.slice(6, 8);
-              ymd = `${y}-${m}-${d}`;
-            }
-            let summary = (ev.SUMMARY || '').trim();
-            const desc = (ev.DESCRIPTION || '').replace(/\\n/g, '\n').trim();
-            if (!ymd || !summary) { ev = null; return; }
-            const tWords = ["controle", "évaluation", "evaluation", "interrogation", "ds", "test", "quiz", "examen", "epreuve", "épreuve"];
-            const isTest = tWords.some(w => norm(summary).includes(norm(w)) || norm(desc).includes(norm(w)));
-            // Normalize CHECK IN subjects into Advisory Check-in with original summary as notes
-            if (/^check\s*in\b/i.test(summary)) {
-              const n = String(desc || '').trim();
-              const mergedNotes = (summary + (n ? (' ' + n) : ''));
-              items.push({ subject: 'Advisory Check-in', dueDate: ymd, type: isTest ? 'test' : 'homework', notes: mergedNotes });
-            } else {
-              items.push({ subject: normalizeSubjectName(summary), dueDate: ymd, type: isTest ? 'test' : 'homework', notes: desc });
-            }
-            ev = null;
-          };
-          for (let raw of lines) {
-            if (raw === 'BEGIN:VEVENT') { ev = {}; continue; }
-            if (raw === 'END:VEVENT') { push(); continue; }
-            if (!ev) continue;
-            // Handle folded lines per RFC5545 (lines starting with space): join to previous
-            if (/^[ \t]/.test(raw)) {
-              const k = ev._lastKey; if (k) ev[k] = (ev[k] || '') + raw.replace(/^\s+/, '');
-              continue;
-            }
-            const m = raw.match(/^([A-Z;-]+):(.+)$/);
-            if (!m) continue;
-            const key = m[1].split(';')[0];
-            ev[key] = m[2];
-            ev._lastKey = key;
-          }
-          return items;
-        } catch { return []; }
+      // Description lines that read as a sentence are never subject headers.
+      function looksLikeSentence(t) {
+        return /[?!.;]|:\s*\S/.test(t) || t.length > 60;
       }
 
       function isKnownSubjectName(t) {
@@ -572,7 +424,10 @@
         if (!raw) return false;
         const n = norm(raw);
         if (SUBJECT_MAP.has(n)) return true;
-        return SUBJECT_PREFIXES.some((s) => n.startsWith(s));
+        // A catalogue name plus a group/level suffix ("ANGLAIS Honors", "MATHS (G2)"). Bare
+        // prefixes matched "Questions…" (QUEST), "Ses arguments…" (SES), "Droites…" (DROIT).
+        if (looksLikeSentence(raw)) return false;
+        return SUBJECT_PREFIXES.some((s) => n.startsWith(s + ' ') || n.startsWith(s + '-') || n.startsWith(s + '('));
       }
       function isActionOnlySubjectName(t) {
         const x = String(t || '').trim().replace(/^[^A-Za-zÀ-ÿ]+/, '');
@@ -929,47 +784,9 @@
           return out;
         }
 
-        // Optionally import homework from ICS feed (Pronote) and merge (skip in replace mode)
-        try {
-          const cfg = await new Promise((resolve) => {
-            try { chrome.storage.sync.get({ icsEnabled: false, icsUrl: '' }, resolve); } catch { resolve({ icsEnabled: false, icsUrl: '' }); }
-          });
-          if (!window.__PRONOTE_REPLACE_MODE && cfg && cfg.icsEnabled && cfg.icsUrl) {
-            const res = await new Promise((resolve) => {
-              try { chrome.runtime.sendMessage({ type: 'PRONOTE_FETCH_ICS', url: cfg.icsUrl }, resolve); } catch { resolve(null); }
-            });
-            const icsText = res && res.ok ? res.text : null;
-            if (icsText) {
-              let icsItems = parseICSHomework(icsText);
-              // Fold action-only ICS subjects (e.g., AND ANNOTATE, READ) into known subject for same date
-              if (icsItems && icsItems.length) {
-                const byDate = new Map();
-                for (const it of icsItems) { if (!byDate.has(it.dueDate)) byDate.set(it.dueDate, []); byDate.get(it.dueDate).push(it); }
-                const folded = [];
-                for (const [date, arr] of byDate) {
-                  const targets = arr.filter(x => isKnownSubjectName(x.subject));
-                  const actions = arr.filter(x => !isKnownSubjectName(x.subject) && isActionOnlySubjectName(x.subject));
-                  const others = arr.filter(x => !targets.includes(x) && !actions.includes(x));
-                  if (targets.length && actions.length) {
-                    // Prefer ANGLAIS variants if present; otherwise first known subject
-                    let preferred = targets.find(t => /^ANGLAIS(\s|$)/i.test(t.subject)) || targets[0];
-                    for (const a of actions) {
-                      const note = ((a.subject || '') + (a.notes ? (' • ' + a.notes) : '')).trim();
-                      preferred.notes = preferred.notes ? (preferred.notes + ' • ' + note) : note;
-                    }
-                    folded.push(...targets, ...others);
-                  } else {
-                    folded.push(...arr);
-                  }
-                }
-                icsItems = folded;
-                items.push(...icsItems);
-              }
-            }
-          }
-        } catch { }
+        // ICS feeds are imported by the service worker only (background.js refreshIcsIfEnabled).
 
-        // Fold stray action-only subjects into a known subject per date (page + ICS combined)
+        // Fold stray action-only subjects into a known subject per date
         items = unifyActionOnlySubjects(items || []);
 
         // Consolidate after folding
@@ -989,28 +806,12 @@
           }
         }
 
-        // Merge with previously stored items and only proceed if there are new ones (or replace mode)
-        const normKey = (it) => `${norm((it.subject || '').trim())}|${it.dueDate || ''}|${it.type || ''}`;
+        // One stored item per subject + due date (shared/core.js mergeCapturedItems). A re-captured
+        // item takes the new notes and type and keeps the student's own fields.
         const mergeAndProceed = (stored) => {
-          const existing = new Map();
-          if (!window.__PRONOTE_REPLACE_MODE) {
-            for (const s of (stored || [])) existing.set(normKey(s), s);
-          }
-          let added = 0;
-          for (const it of (items || [])) {
-            const k = normKey(it);
-            if (!existing.has(k)) { existing.set(k, it); added++; }
-          }
-          const merged = Array.from(existing.values()).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || (a.subject || '').localeCompare(b.subject || ''));
-          // Detect changes vs stored (e.g., cleanup of action-only subjects)
-          const storedKeys = new Set((stored || []).map(normKey));
-          const mergedKeys = new Set(merged.map(normKey));
-          let changed = false;
-          if (window.__PRONOTE_REPLACE_MODE || (stored || []).length !== merged.length) changed = true;
-          if (!changed) {
-            for (const k of mergedKeys) { if (!storedKeys.has(k)) { changed = true; break; } }
-            if (!changed) { for (const k of storedKeys) { if (!mergedKeys.has(k)) { changed = true; break; } } }
-          }
+          const base = window.__PRONOTE_REPLACE_MODE ? [] : (stored || []);
+          const { merged, added, updated } = mergeCapturedItems(base, items || []);
+          const changed = !!window.__PRONOTE_REPLACE_MODE || updated > 0 || merged.length !== (stored || []).length;
           if (added > 0 || changed) {
             try { chrome.storage.local.set({ pronoteItems: merged.slice(-MAX_STORED_ITEMS) }); } catch { }
           }

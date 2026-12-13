@@ -7,8 +7,9 @@ function parsePlanId(planId) {
   const dueDate = parts[0];
   const subject = parts[1];
   const kind = parts.length >= 3 ? parts[2] : '';
+  // Older ids ended in the item's index in storage; current ids end in the session date.
   const idxRaw = parts[parts.length - 1];
-  const index = Number.isFinite(parseInt(idxRaw, 10)) ? parseInt(idxRaw, 10) : null;
+  const index = /^\d+$/.test(idxRaw) ? parseInt(idxRaw, 10) : null;
   return { dueDate, subject, index, kind };
 }
 

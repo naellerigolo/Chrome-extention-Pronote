@@ -222,7 +222,8 @@ function renderOverviewList(items) {
           curType = next;
           typeBadge.className = 'badge main-type-badge ' + (curType === 'test' ? 'badge-test' : 'badge-homework');
           typeBadge.textContent = label();
-          updatePronoteItem(it._index, { type: curType });
+          // Marked so a later PRONOTE capture keeps the student's choice (mergeCapturedItems).
+          updatePronoteItem(it._index, { type: curType, typeSetByStudent: true });
         });
         const diffWrap = document.createElement('div'); diffWrap.className = 'pill-select-wrap';
         const diffLabel = document.createElement('span'); diffLabel.className = 'pill-label'; diffLabel.textContent = 'Diff';
