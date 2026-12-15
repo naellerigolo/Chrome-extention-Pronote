@@ -47,3 +47,100 @@ function prunePronoteItems(list) {
     .sort((a, b) => String(a?.dueDate || '').localeCompare(String(b?.dueDate || '')))
     .slice(-MAX_PRONOTE_ITEMS);
 }
+
+// Identity of a captured homework item: subject + due date. The type is derived
+// from the description (a "contrôle" makes it a test), so it changes when a teacher
+// edits the text and must not be part of the identity.
+function homeworkSubjectKey(item) {
+  return String(item?.subject || '')
+    .normalize('NFD').replace(/\p{Diacritic}/gu, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim().replace(/\s*:$/, '');
+}
+function homeworkKey(item) {
+  return `${homeworkSubjectKey(item)}|${item?.dueDate || ''}`;
+}
+
+// Merges a fresh capture into the stored list. A stored item takes the captured
+// notes and type (PRONOTE is the source of truth for those) and keeps what the
+// student set (difficulty, manualMinutes, sessionCount, and the type once they chose
+// it themselves: typeSetByStudent) plus its stored subject spelling, which
+// study-session ids are built from. Lists saved before this rule can hold several
+// items with one key; they are folded into the first.
+// `updated` counts moved items too, so callers that save on `updated` save moves.
+function mergeCapturedItems(stored, captured) {
+  const merged = [];
+  const at = new Map();
+  let folded = 0;
+  for (const s of Array.isArray(stored) ? stored : []) {
+    if (!s) continue;
+    const k = homeworkKey(s);
+    if (at.has(k)) {
+      const first = merged[at.get(k)];
+      const a = String(first.notes || '');
+      const b = String(s.notes || '');
+      if (b && !a.includes(b)) first.notes = b.includes(a) ? b : `${a} ${b}`.trim();
+      if ((s.type || 'homework') !== (first.type || 'homework')) first.type = 'both';
+      folded++;
+      continue;
+    }
+    at.set(k, merged.length);
+    merged.push({ ...s });
+  }
+  const incoming = (Array.isArray(captured) ? captured : []).filter((c) => c && c.dueDate);
+  const capturedKeys = new Set(incoming.map(homeworkKey));
+  const capturedDates = incoming.map((c) => String(c.dueDate)).sort();
+  const firstDate = capturedDates[0];
+  const lastDate = capturedDates[capturedDates.length - 1];
+  const textOf = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const typeFor = (cur, c) => (cur.typeSetByStudent ? (cur.type || 'homework') : (c.type || 'homework'));
+  // A homework the teacher postponed comes back under its new date with the same text,
+  // and its old date, inside the span this capture covers, no longer lists it. That is
+  // a move, not a second homework. A capture of another week says nothing about this
+  // one, so dates outside the span are never touched.
+  const postponedFrom = (c) => {
+    const text = textOf(c.notes);
+    if (!text) return -1;
+    return merged.findIndex((s) => s && s.dueDate !== c.dueDate &&
+      String(s.dueDate || '') >= firstDate && String(s.dueDate || '') <= lastDate &&
+      homeworkSubjectKey(s) === homeworkSubjectKey(c) &&
+      !capturedKeys.has(homeworkKey(s)) && textOf(s.notes) === text);
+  };
+  let added = 0;
+  let updated = 0;
+  let moved = 0;
+  for (const c of incoming) {
+    const k = homeworkKey(c);
+    if (!at.has(k)) {
+      const from = postponedFrom(c);
+      if (from >= 0) {
+        const cur = merged[from];
+        at.delete(homeworkKey(cur));
+        merged[from] = { ...cur, dueDate: c.dueDate, notes: String(c.notes || ''), type: typeFor(cur, c) };
+        at.set(k, from);
+        moved++;
+        continue;
+      }
+      at.set(k, merged.length);
+      merged.push({ ...c });
+      added++;
+      continue;
+    }
+    const cur = merged[at.get(k)];
+    const notes = String(c.notes || '');
+    const type = typeFor(cur, c);
+    if (String(cur.notes || '') !== notes || (cur.type || 'homework') !== type) {
+      merged[at.get(k)] = { ...cur, notes, type };
+      updated++;
+    }
+  }
+  merged.sort((a, b) => String(a.dueDate || '').localeCompare(String(b.dueDate || '')) ||
+    String(a.subject || '').localeCompare(String(b.subject || '')));
+  return { merged, added, updated: updated + moved, moved, folded };
+}
+
+// Whole words only: "words" (contains "ds") and "protestante" (contains "test")
+// used to turn homework into a test, and the type feeds the study plan.
+const TEST_WORDS_RE = /\b(controles?|evaluations?|interrogations?|ds|dst|tests?|quiz|examens?|epreuves?)\b/;
+function isTestText(text) {
+  return TEST_WORDS_RE.test(String(text || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase());
+}

@@ -24,6 +24,15 @@ let autoSyncInFlight = false;
 let autoSyncDirty = false;
 let manualSyncInFlight = false;
 let lastAuthError = '';
+// Manual and automatic syncs used to run side by side (two separate flags), so both
+// could list the calendar before either had inserted, and both inserted. Every sync
+// now waits for the previous one to finish.
+let syncQueue = Promise.resolve();
+function withSyncLock(task) {
+  const run = syncQueue.then(task, task);
+  syncQueue = run.then(() => {}, () => {});
+  return run;
+}
 
 function toDataUrl(mime, text) {
   return `data:${mime};charset=utf-8,` + encodeURIComponent(text);
@@ -79,7 +88,8 @@ async function runStartupMigration() {
     const ver = parseInt(cfg[EXT_STATE_VERSION_KEY], 10) || 0;
     const patch = {};
     if (ver < EXT_STATE_VERSION) patch[EXT_STATE_VERSION_KEY] = EXT_STATE_VERSION;
-    const pruned = prunePronoteItems(cfg.pronoteItems);
+    // Lists saved before items were keyed by subject + due date can hold duplicates.
+    const pruned = prunePronoteItems(mergeCapturedItems(cfg.pronoteItems, []).merged);
     if (pruned.length !== (cfg.pronoteItems || []).length) patch.pronoteItems = pruned;
     if (Object.keys(patch).length) await localSet(patch);
     // Purge any leftover credentials from the removed tutor feature.
@@ -135,8 +145,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: false, error: 'forbidden' });
     return true;
   }
-  if ((msg.type === 'PRONOTE_FETCH_ICS' ||
-      msg.type === 'PRONOTE_CLICK_CAPTURED' ||
+  if ((msg.type === 'PRONOTE_CLICK_CAPTURED' ||
       msg.type === 'PRONOTE_NET_ACTIVITY' ||
       msg.type === 'PRONOTE_CAPTURE_STATUS' ||
       msg.type === 'PRONOTE_SNAPSHOT_READY') && !fromPronotePage) {
@@ -166,7 +175,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
     }
     manualSyncInFlight = true;
-    (async () => {
+    withSyncLock(async () => {
       try {
         let token = await getTokenSilently();
         if (!token) token = await getTokenInteractive();
@@ -175,28 +184,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const items = storedObj.pronoteItems || [];
         const recurring = storedObj.recurringEvents || [];
         const overrides = storedObj.planOverrides || {};
-        if (!items.length && !recurring.length) { sendResponse({ ok: true, upserted: 0, reason: 'no_items' }); return; }
+        // Clearing every item used to return here and leave its sessions in Google Calendar.
+        if (!items.length && !recurring.length) { sendResponse({ ok: true, upserted: 0, deleted: await removeAllManagedEvents(token), reason: 'no_items' }); return; }
         const cfg = await new Promise(r => chrome.storage.sync.get({ studyWindows: null, studyDurations: defaultStudyDurations, autoGcalEnabled: true, language: 'en' }, r));
         const durations = (cfg && cfg.studyDurations) || defaultStudyDurations;
-        const plan = makeStudyPlan(items, durations, cfg.language || 'en');
+        const plan = makeStudyPlan(items, durations, cfg.language || 'en', overrides);
         const recSlots = buildRecurringOccurrences(recurring, 365, cfg.language || 'en');
-        if ((!plan || plan.length === 0) && !recSlots.length) { sendResponse({ ok: true, upserted: 0, reason: 'no_plan' }); return; }
+        if ((!plan || plan.length === 0) && !recSlots.length) { sendResponse({ ok: true, upserted: 0, deleted: await removeAllManagedEvents(token), reason: 'no_plan' }); return; }
         // Load study windows to schedule non-overlapping start/end times
         const ovResult = applyPlanOverrides(plan, overrides, cfg.studyWindows, cfg.language || 'en');
         const scheduledPlan = ovResult.events || [];
         const scheduled = scheduledPlan.concat(recSlots);
-        if (ovResult.staleOverrideIds && ovResult.staleOverrideIds.length) {
-          const next = { ...overrides };
-          for (const id of ovResult.staleOverrideIds) delete next[id];
-          await localSet({ planOverrides: next });
-        }
+        await persistOverrideChanges(overrides, ovResult, plan);
         const calendarId = await ensureManagedCalendar(token);
         // Preload existing events in the date range to avoid duplicates and reduce API calls
         const idx = await preloadExistingEvents(token, calendarId, scheduled);
         console.info('[gcal sync] study slots:', plan.length, 'recurring slots:', recSlots.length);
         let result = await upsertGcalPlan(token, calendarId, scheduled, idx);
         const needsReconsent = (arr) => (arr || []).some(e => /\b(401|403)\b|insufficient|login required/i.test(String(e.error || '')));
-        const calendarMissing = hasCalendarNotFound(result.errors);
+        // A 404 on one event (deleted meanwhile) is not a missing calendar: ask the calendar itself.
+        const calendarMissing = hasCalendarNotFound(result.errors) && await calendarIsGone(token, calendarId);
         if (calendarMissing) {
           await localRemove([GCAL_CAL_ID_KEY]);
         }
@@ -228,7 +235,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
       } catch (e) { sendResponse({ ok: false, error: String(e) }); }
       finally { manualSyncInFlight = false; }
-    })();
+    });
     return true;
   }
   if (msg.type === 'PRONOTE_EXPORT_ICS_NOW') {
@@ -285,25 +292,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const result = await refreshIcsIfEnabled();
         sendResponse({ ok: true, ...result });
-      } catch (e) {
-        sendResponse({ ok: false, error: String(e) });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === 'PRONOTE_FETCH_ICS') {
-    (async () => {
-      try {
-        // Content scripts may only ask for the feed the user configured, never an
-        // arbitrary URL: the worker must not act as a cross-origin fetch proxy.
-        const cfg = await new Promise(r => chrome.storage.sync.get({ icsEnabled: false, icsUrl: '' }, r));
-        if (!cfg.icsEnabled || !cfg.icsUrl || String(msg.url || '') !== String(cfg.icsUrl)) {
-          sendResponse({ ok: false, error: 'forbidden' });
-          return;
-        }
-        const resp = await fetch(cfg.icsUrl, { cache: 'no-cache' });
-        const text = await resp.text();
-        sendResponse({ ok: true, text });
       } catch (e) {
         sendResponse({ ok: false, error: String(e) });
       }
@@ -580,8 +568,8 @@ async function refreshIcsIfEnabled() {
   if (!icsItems.length) return { ok: true, added: 0, total: (await chrome.storage.local.get({ pronoteItems: [] })).pronoteItems?.length || 0 };
   const storedObj = await new Promise(r => chrome.storage.local.get({ pronoteItems: [] }, r));
   let stored = storedObj.pronoteItems || [];
-  const { merged, added } = mergeItems(stored, consolidateItems(icsItems));
-  if (added === 0) return { ok: true, added: 0, total: merged.length };
+  const { merged, added, updated } = mergeCapturedItems(stored, consolidateItems(icsItems));
+  if (added === 0 && updated === 0) return { ok: true, added: 0, total: merged.length };
   await localSet({ pronoteItems: prunePronoteItems(merged) });
   // Imported items stay in local storage only. Files are written to disk exclusively
   // through the user-triggered .ics export and JSON backup actions.
@@ -606,8 +594,7 @@ function parseICSHomework(text) {
       const summary = (ev.SUMMARY || '').trim();
       const desc = (ev.DESCRIPTION || '').replace(/\\n/g, '\n').trim();
       if (!ymd || !summary) { ev = null; return; }
-      const tWords = ["controle", "évaluation", "evaluation", "interrogation", "ds", "test", "quiz", "examen", "epreuve", "épreuve"];
-      const isTest = tWords.some(w => norm(summary).includes(norm(w)) || norm(desc).includes(norm(w)));
+      const isTest = isTestText(summary) || isTestText(desc);
       items.push({ subject: summary, dueDate: ymd, type: isTest ? 'test' : 'homework', notes: desc });
       ev = null;
     };
@@ -641,16 +628,6 @@ function consolidateItems(list) {
     }
   }
   return Array.from(byKey.values());
-}
-
-function mergeItems(stored, items) {
-  const k = it => `${norm((it.subject || '').trim())}|${it.dueDate || ''}|${it.type || ''}`;
-  const map = new Map();
-  for (const s of (stored || [])) map.set(k(s), s);
-  let added = 0;
-  for (const it of (items || [])) { const kk = k(it); if (!map.has(kk)) { map.set(kk, it); added++; } }
-  const merged = Array.from(map.values()).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || (a.subject || '').localeCompare(b.subject || ''));
-  return { merged, added };
 }
 
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -717,14 +694,10 @@ async function buildScheduledPlanFromStorage() {
   const recurring = Array.isArray(storedObj.recurringEvents) ? storedObj.recurringEvents : [];
   const overrides = storedObj.planOverrides || {};
   const durations = (cfg && cfg.studyDurations) || defaultStudyDurations;
-  const plan = makeStudyPlan(items, durations, cfg.language || 'en');
+  const plan = makeStudyPlan(items, durations, cfg.language || 'en', overrides);
   const recSlots = buildRecurringOccurrences(recurring, 365, cfg.language || 'en');
   const ovResult = applyPlanOverrides(plan, overrides, cfg.studyWindows, cfg.language || 'en');
-  if (ovResult.staleOverrideIds && ovResult.staleOverrideIds.length) {
-    const next = { ...overrides };
-    for (const id of ovResult.staleOverrideIds) delete next[id];
-    await localSet({ planOverrides: next });
-  }
+  await persistOverrideChanges(overrides, ovResult, plan);
   return {
     cfg,
     items,
@@ -737,11 +710,21 @@ async function buildScheduledPlanFromStorage() {
   };
 }
 
-function makeStudyPlan(items, studyDurations, language = 'en') {
+function makeStudyPlan(items, studyDurations, language = 'en', overrides = null) {
   const isFr = String(language || '').toLowerCase() === 'fr';
   const sessions = [];
   const todayISO = isoFromDate(new Date());
-  const buildDatesFromOffsets = (due, dueISO, offsets) => {
+  // Stable id: the item (due date, subject, kind) and the date the session was planned for.
+  const sessionIdOf = (it, tag, iso) => `${it.dueDate || ''}|${it.subject || ''}|${tag}|${iso}`;
+  // A session whose planned date has passed is dropped (folded into today). One the
+  // student moved to today or later (drag and drop, or "Not yet" in the check-in) keeps
+  // its planned date and id instead, so the move still applies the next day rather
+  // than being pruned as stale.
+  const movedForward = (id) => {
+    const ov = overrides && overrides[id];
+    return !!(ov && typeof ov === 'object' && ov.time && String(ov.date || '') >= todayISO);
+  };
+  const buildDatesFromOffsets = (due, dueISO, offsets, idFor) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const seen = new Set();
@@ -749,7 +732,7 @@ function makeStudyPlan(items, studyDurations, language = 'en') {
     for (const off of (offsets || [])) {
       const d = new Date(due);
       d.setDate(d.getDate() - off);
-      if (isoFromDate(d) < todayISO) d.setTime(today.getTime());
+      if (isoFromDate(d) < todayISO && !movedForward(idFor(isoFromDate(d)))) d.setTime(today.getTime());
       const iso = isoFromDate(d);
       if (iso >= dueISO) continue;
       if (seen.has(iso)) continue;
@@ -786,11 +769,13 @@ function makeStudyPlan(items, studyDurations, language = 'en') {
     if (kind === 'test') {
       const count = sessionCount || 4;
       const offsets = Array.from({ length: count }, (_, i) => count - i);
-      const dates = buildDatesFromOffsets(due, dueISO, offsets);
+      const dates = buildDatesFromOffsets(due, dueISO, offsets, (iso) => sessionIdOf(it, 'test', iso));
       for (let idx = 0; idx < dates.length; idx++) {
         const priorityScore = calculatePriorityScore(it, dates[idx]);
         sessions.push({
-          id: `${it.dueDate || ''}|${it.subject || ''}|test|${idx}|${itemIdx}`,
+          // The old id used the item's position in storage and the session's rank; both shift.
+          id: sessionIdOf(it, 'test', dates[idx]),
+          legacyId: `${it.dueDate || ''}|${it.subject || ''}|test|${idx}|${itemIdx}`,
           date: dates[idx],
           minutes,
           priorityScore,
@@ -805,11 +790,12 @@ function makeStudyPlan(items, studyDurations, language = 'en') {
       const offsets = sessionCount
         ? Array.from({ length: sessionCount }, (_, i) => sessionCount - i)
         : notesLen > 140 ? [3, 2, 1] : notesLen > 80 ? [2, 1] : [1];
-      const dates = buildDatesFromOffsets(due, dueISO, offsets);
+      const dates = buildDatesFromOffsets(due, dueISO, offsets, (iso) => sessionIdOf(it, 'hw', iso));
       for (let idx = 0; idx < dates.length; idx++) {
         const priorityScore = calculatePriorityScore(it, dates[idx]);
         sessions.push({
-          id: `${it.dueDate || ''}|${it.subject || ''}|hw|${idx}|${itemIdx}`,
+          id: sessionIdOf(it, 'hw', dates[idx]),
+          legacyId: `${it.dueDate || ''}|${it.subject || ''}|hw|${idx}|${itemIdx}`,
           date: dates[idx],
           minutes,
           priorityScore,
@@ -929,7 +915,7 @@ function toScheduledICS(rows) {
 }
 
 // Compute non-overlapping start/end times for GCal based on study windows
-function schedulePlan(rows, studyWindows) {
+function schedulePlan(rows, studyWindows, busyByDate = null) {
   const gapMinutes = 5;
   const parseHM = t => { const [H, M] = String(t || '').split(':').map(x => parseInt(x, 10) || 0); return H * 60 + M; };
   const byDate = new Map();
@@ -943,13 +929,22 @@ function schedulePlan(rows, studyWindows) {
     const wins = (studyWindows && studyWindows[String(weekday)] || []).map(w => ({ start: parseHM(w.start), end: parseHM(w.end) })).sort((a, b) => a.start - b.start);
     let winIdx = 0;
     let cursorMin = wins.length ? wins[0].start : 18 * 60;
+    const taken = (busyByDate && busyByDate.get(date)) || [];
     for (const s of list) {
       const mins = parseInt(s.minutes, 10) || 0;
-      if (wins.length) {
-        while (winIdx < wins.length && cursorMin > wins[winIdx].end) winIdx++;
-        if (winIdx >= wins.length) cursorMin = wins[wins.length - 1].end + gapMinutes; else if (cursorMin < wins[winIdx].start) cursorMin = wins[winIdx].start;
-        while (winIdx < wins.length && (cursorMin + mins) > wins[winIdx].end) { winIdx++; if (winIdx < wins.length) cursorMin = Math.max(cursorMin, wins[winIdx].start); }
-        if (winIdx >= wins.length) cursorMin = wins[wins.length - 1].end + gapMinutes;
+      // Each pass either fits the session or jumps past one taken slot, so this ends.
+      for (let pass = 0; pass <= taken.length; pass++) {
+        if (wins.length) {
+          while (winIdx < wins.length && cursorMin > wins[winIdx].end) winIdx++;
+          if (winIdx < wins.length && cursorMin < wins[winIdx].start) cursorMin = wins[winIdx].start;
+          while (winIdx < wins.length && (cursorMin + mins) > wins[winIdx].end) { winIdx++; if (winIdx < wins.length) cursorMin = Math.max(cursorMin, wins[winIdx].start); }
+          // Past the last window, keep going after it. This used to reset to the same
+          // minute for every remaining session, so they all overlapped.
+          if (winIdx >= wins.length) cursorMin = Math.max(cursorMin, wins[wins.length - 1].end + gapMinutes);
+        }
+        const clash = taken.find(b => cursorMin < b.end + gapMinutes && cursorMin + mins + gapMinutes > b.start);
+        if (!clash) break;
+        cursorMin = clash.end + gapMinutes;
       }
       const hour = Math.floor(cursorMin / 60), minute = cursorMin % 60;
       const start = rfc3339Local(date, hour, minute);
@@ -963,23 +958,37 @@ function schedulePlan(rows, studyWindows) {
 
 // Apply manual overrides (date/time) to study plan rows; returns combined scheduled events
 function applyPlanOverrides(plan, overrides, studyWindows, language = 'en') {
-  const overrideIds = new Set(Object.keys(overrides || {}));
   const byId = new Map((plan || []).map(p => [p.id, p]));
+  // Overrides saved before session ids were stable carry the old id; map them once.
+  const byLegacyId = new Map((plan || []).filter(p => p.legacyId).map(p => [p.legacyId, p]));
+  const overridden = new Set();
   const manual = [];
+  // Slots held by moved sessions, by date; the other sessions are scheduled around them.
+  const busy = new Map();
   const staleOverrideIds = [];
+  const rekeyedOverrideIds = [];
   const defaultTitle = language === 'fr' ? 'Séance de révision' : 'Study session';
-  for (const [id, ov] of Object.entries(overrides || {})) {
+  for (const [savedId, ov] of Object.entries(overrides || {})) {
     if (!ov || !ov.date || !ov.time) continue;
-    const base = byId.get(id);
+    let base = byId.get(savedId);
+    if (!base && byLegacyId.has(savedId)) {
+      base = byLegacyId.get(savedId);
+      rekeyedOverrideIds.push([savedId, base.id]);
+    }
     if (!base) {
-      staleOverrideIds.push(id);
+      staleOverrideIds.push(savedId);
       continue;
     }
+    if (overridden.has(base.id)) continue;
+    overridden.add(base.id);
+    const id = base.id;
     const minutes = Math.max(5, parseInt(ov.minutes, 10) || (base ? base.minutes : 30) || 30);
     const title = ov.title || base?.title || defaultTitle;
     const [hh, mm] = String(ov.time).split(':').map(v => parseInt(v, 10) || 0);
     const start = rfc3339Local(ov.date, hh, mm);
     const end = addMinutesRfc3339(start, minutes);
+    if (!busy.has(ov.date)) busy.set(ov.date, []);
+    busy.get(ov.date).push({ start: hh * 60 + mm, end: hh * 60 + mm + minutes });
     manual.push({
       ...(base || {}),
       id,
@@ -991,9 +1000,30 @@ function applyPlanOverrides(plan, overrides, studyWindows, language = 'en') {
       pronoteKey: id
     });
   }
-  const remaining = (plan || []).filter(p => !overrideIds.has(p.id));
-  const scheduled = schedulePlan(remaining, studyWindows);
-  return { events: scheduled.concat(manual), staleOverrideIds };
+  const remaining = (plan || []).filter(p => !overridden.has(p.id));
+  const scheduled = schedulePlan(remaining, studyWindows, busy);
+  return { events: scheduled.concat(manual), staleOverrideIds, rekeyedOverrideIds };
+}
+
+// Drops overrides whose session no longer exists and moves overrides and study-session
+// states saved under the previous id format to the stable id.
+async function persistOverrideChanges(overrides, ovResult, plan) {
+  const stale = (ovResult && ovResult.staleOverrideIds) || [];
+  const rekeyed = (ovResult && ovResult.rekeyedOverrideIds) || [];
+  if (stale.length || rekeyed.length) {
+    const next = { ...overrides };
+    for (const id of stale) delete next[id];
+    for (const [from, to] of rekeyed) { if (!(to in next)) next[to] = next[from]; delete next[from]; }
+    await localSet({ planOverrides: next });
+  }
+  const legacy = (plan || []).filter(p => p.legacyId && p.legacyId !== p.id);
+  if (!legacy.length) return;
+  const states = (await localGet({ [STUDY_SESSIONS_KEY]: {} }))[STUDY_SESSIONS_KEY] || {};
+  let moved = false;
+  for (const p of legacy) {
+    if (states[p.legacyId] && !states[p.id]) { states[p.id] = states[p.legacyId]; delete states[p.legacyId]; moved = true; }
+  }
+  if (moved) await localSet({ [STUDY_SESSIONS_KEY]: states });
 }
 
 // Preload existing events for the plan date range to avoid duplicates
@@ -1002,6 +1032,10 @@ async function preloadExistingEvents(token, calendarId, rows) {
   const dates = (rows || []).map(r => r.date).filter(Boolean);
   const todayIso = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   dates.push(todayIso);
+  // Look as far ahead as recurring events are generated (365 days), so the events of a
+  // removed item are found and deleted even when the remaining plan ends sooner.
+  const horizon = new Date(); horizon.setDate(horizon.getDate() + 400);
+  dates.push(isoFromDate(horizon));
   dates.sort();
   if (!dates.length) return { byPronoteKey: new Map() };
   const start = rfc3339Local(dates[0], 0, 0);
@@ -1012,7 +1046,7 @@ async function preloadExistingEvents(token, calendarId, rows) {
     const params = new URLSearchParams({ singleEvents: 'true', orderBy: 'startTime', timeMin: start, timeMax: end, maxResults: '2500' });
     if (pageToken) params.set('pageToken', pageToken);
     const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?` + params.toString();
-    const res = await fetch(url, { headers }); if (!res.ok) return { ok: false };
+    const res = await fetch(url, { headers }); if (!res.ok) return { ok: false, status: res.status };
     const data = await res.json();
     for (const ev of (data.items || [])) {
       const pkey = ev.extendedProperties && ev.extendedProperties.private && ev.extendedProperties.private.pronoteKey;
@@ -1027,8 +1061,10 @@ async function preloadExistingEvents(token, calendarId, rows) {
     }
     return { ok: true, nextPageToken: data.nextPageToken };
   }
-  let pageToken = null; do { const r = await fetchPage(pageToken); if (!r.ok) break; pageToken = r.nextPageToken || null; } while (pageToken);
-  return { byPronoteKey, duplicateIdsByPronoteKey };
+  let pageToken = null; let failedStatus = 0;
+  do { const r = await fetchPage(pageToken); if (!r.ok) { failedStatus = r.status || -1; break; } pageToken = r.nextPageToken || null; } while (pageToken);
+  // A partial list makes every unlisted event look new, so callers must not write with it.
+  return { byPronoteKey, duplicateIdsByPronoteKey, complete: !failedStatus, status: failedStatus };
 }
 
 // Google Calendar helpers
@@ -1058,12 +1094,11 @@ async function ensureManagedCalendar(token) {
   const cached = await localGet({ [GCAL_CAL_ID_KEY]: '' });
   const cachedId = String(cached[GCAL_CAL_ID_KEY] || '').trim();
   if (cachedId) {
-    try {
-      const check = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cachedId)}`, { headers: { 'Authorization': 'Bearer ' + token } });
-      if (check.ok) return cachedId;
-    } catch (e) {
-      warn('gcal-calendar-check', e);
-    }
+    const check = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cachedId)}`, { headers: { 'Authorization': 'Bearer ' + token } });
+    if (check.ok) return cachedId;
+    // Only a calendar that is really gone is replaced. Any other answer (rate limit,
+    // server error) or a network failure used to fall through to creating a second one.
+    if (check.status !== 404 && check.status !== 410) throw new Error(`Calendar check failed (${check.status})`);
   }
 
   const body = {
@@ -1094,22 +1129,52 @@ function hasCalendarNotFound(errors) {
   });
 }
 
+async function calendarIsGone(token, calendarId) {
+  try {
+    const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`, { headers: { 'Authorization': 'Bearer ' + token } });
+    return res.status === 404 || res.status === 410;
+  } catch (e) {
+    warn('gcal-calendar-gone-check', e);
+    return false;
+  }
+}
+
+// Removes the future events this extension created in its own calendar (they carry a
+// pronoteKey). Used when nothing is left to sync; it never creates a calendar.
+async function removeAllManagedEvents(token) {
+  const cached = await localGet({ [GCAL_CAL_ID_KEY]: '' });
+  const calendarId = String(cached[GCAL_CAL_ID_KEY] || '').trim();
+  if (!calendarId) return 0;
+  const idx = await preloadExistingEvents(token, calendarId, []);
+  const result = await upsertGcalPlan(token, calendarId, [], idx);
+  return result.deleted || 0;
+}
+
 async function upsertGcalPlan(token, calendarId, plan, existingIdx) {
   const headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
   let upserted = 0;
   let deleted = 0;
   const errors = [];
+  if (existingIdx && existingIdx.complete === false) {
+    errors.push({ title: '(existing events)', error: `LIST ${existingIdx.status}: could not read the calendar; nothing changed` });
+    return { upserted, deleted, errors };
+  }
 
   const byKey = existingIdx?.byPronoteKey || new Map();
   const dupByKey = existingIdx?.duplicateIdsByPronoteKey || new Map();
   const planKeys = new Set();
-  const pronoteKeyOf = (r) => r.pronoteKey || simpleHash(`${r.date}|${r.title}|${r.minutes}`);
+  // Plan rows are keyed by their stable session id, so moving a session or changing its
+  // length updates the same Google event instead of deleting it and creating another.
+  const pronoteKeyOf = (r) => r.pronoteKey || r.id || simpleHash(`${r.date}|${r.title}|${r.minutes}`);
 
   for (const r of (plan || [])) {
     const mins = parseInt(r.minutes, 10) || 30;
     const start = r.startDateTime || rfc3339Local(r.date, 18, 0);
     const end = r.endDateTime || addMinutesRfc3339(start, mins);
     const pronoteKey = pronoteKeyOf(r);
+    // Two rows with one key (two identical recurring definitions) are one event. Sending
+    // both created a second copy, which the next sync then deleted.
+    if (planKeys.has(pronoteKey)) continue;
     planKeys.add(pronoteKey);
     const baseBody = {
       summary: r.title || 'Study session',
@@ -1213,38 +1278,36 @@ async function runAutoGcalSync(reason) {
   if (autoSyncInFlight) return;
   autoSyncInFlight = true;
   try {
-    const cfg = await new Promise(r => chrome.storage.sync.get({ autoGcalEnabled: true, studyWindows: null, studyDurations: defaultStudyDurations, language: 'en' }, r));
-    if (!cfg.autoGcalEnabled) return;
-    const token = await getTokenSilently();
-    if (!token) return;
-    const storedObj = await new Promise(r => chrome.storage.local.get({ pronoteItems: [], recurringEvents: [], planOverrides: {} }, r));
-    const items = storedObj.pronoteItems || [];
-    const recurring = storedObj.recurringEvents || [];
-    const overrides = storedObj.planOverrides || {};
-    if (!items.length && !recurring.length) return;
-    const durations = cfg.studyDurations || defaultStudyDurations;
-    const plan = makeStudyPlan(items, durations, cfg.language);
-    const recSlots = buildRecurringOccurrences(recurring, 365, cfg.language);
-    if (!plan.length && !recSlots.length) return;
-    const ovResult = applyPlanOverrides(plan, overrides, cfg.studyWindows, cfg.language);
-    const scheduledPlan = ovResult.events || [];
-    const scheduled = scheduledPlan.concat(recSlots);
-    if (ovResult.staleOverrideIds && ovResult.staleOverrideIds.length) {
-      const next = { ...overrides };
-      for (const id of ovResult.staleOverrideIds) delete next[id];
-      await localSet({ planOverrides: next });
-    }
-    console.info('[auto gcal sync]', { planCount: plan.length, recCount: recSlots.length, scheduled: scheduled.length, recRange: recSlots.length ? `${recSlots[0].date}..${recSlots[recSlots.length - 1].date}` : '' });
-    if (!scheduled.length) return;
-    const calendarId = await ensureManagedCalendar(token);
-    const idx = await preloadExistingEvents(token, calendarId, scheduled);
-    const result = await upsertGcalPlan(token, calendarId, scheduled, idx);
-    if (hasCalendarNotFound(result.errors)) {
-      await localRemove([GCAL_CAL_ID_KEY]);
-      const retryCalendarId = await ensureManagedCalendar(token);
-      const idx2 = await preloadExistingEvents(token, retryCalendarId, scheduled);
-      await upsertGcalPlan(token, retryCalendarId, scheduled, idx2);
-    }
+    await withSyncLock(async () => {
+      const cfg = await new Promise(r => chrome.storage.sync.get({ autoGcalEnabled: true, studyWindows: null, studyDurations: defaultStudyDurations, language: 'en' }, r));
+      if (!cfg.autoGcalEnabled) return;
+      const token = await getTokenSilently();
+      if (!token) return;
+      const storedObj = await new Promise(r => chrome.storage.local.get({ pronoteItems: [], recurringEvents: [], planOverrides: {} }, r));
+      const items = storedObj.pronoteItems || [];
+      const recurring = storedObj.recurringEvents || [];
+      const overrides = storedObj.planOverrides || {};
+      if (!items.length && !recurring.length) { await removeAllManagedEvents(token); return; }
+      const durations = cfg.studyDurations || defaultStudyDurations;
+      const plan = makeStudyPlan(items, durations, cfg.language, overrides);
+      const recSlots = buildRecurringOccurrences(recurring, 365, cfg.language);
+      if (!plan.length && !recSlots.length) { await removeAllManagedEvents(token); return; }
+      const ovResult = applyPlanOverrides(plan, overrides, cfg.studyWindows, cfg.language);
+      const scheduledPlan = ovResult.events || [];
+      const scheduled = scheduledPlan.concat(recSlots);
+      await persistOverrideChanges(overrides, ovResult, plan);
+      console.info('[auto gcal sync]', { planCount: plan.length, recCount: recSlots.length, scheduled: scheduled.length, recRange: recSlots.length ? `${recSlots[0].date}..${recSlots[recSlots.length - 1].date}` : '' });
+      if (!scheduled.length) { await removeAllManagedEvents(token); return; }
+      const calendarId = await ensureManagedCalendar(token);
+      const idx = await preloadExistingEvents(token, calendarId, scheduled);
+      const result = await upsertGcalPlan(token, calendarId, scheduled, idx);
+      if (hasCalendarNotFound(result.errors) && await calendarIsGone(token, calendarId)) {
+        await localRemove([GCAL_CAL_ID_KEY]);
+        const retryCalendarId = await ensureManagedCalendar(token);
+        const idx2 = await preloadExistingEvents(token, retryCalendarId, scheduled);
+        await upsertGcalPlan(token, retryCalendarId, scheduled, idx2);
+      }
+    });
   } catch (e) {
     console.warn('[auto gcal sync] failed', e);
   } finally {
