@@ -138,12 +138,13 @@ test('Q1.8 a page capture and the ICS import do not store the same event twice',
   const ics = ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:abc-1', 'DTSTART:20261209T080000', 'SUMMARY:ESPAGNOL LV2 - Groupe 1', 'DESCRIPTION:Apprendre le vocabulaire', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   const store = { local: {}, sync: { icsEnabled: true, icsUrl: url } };
   const page = await capture(homeworkPage([day('Pour demain', ['ANGLAIS', 'Read chapter 3'])]), { store, now: NOW, icsText: ics });
-  assert.deepEqual(page.messages.filter((m) => m && m.type === 'PRONOTE_FETCH_ICS'), [], 'the page script does not read the feed');
   const net = { fetch: async (u) => (u === url ? { ok: true, status: 200, text: async () => ics } : createFakeGcal().fetch(u)) };
   const bg = loadBackground({ now: NOW, gcal: net, local: store.local, sync: store.sync });
   await bg.refreshIcsIfEnabled();
+  // The outcome is checked first, so that 1.4.0 fails on the duplicate itself.
   const spanish = bg.store.local.pronoteItems.filter((x) => x.dueDate === '2026-12-09');
   assert.equal(spanish.length, 1, `same ICS event stored as: ${JSON.stringify(spanish.map((x) => x.subject))}`);
+  assert.deepEqual(page.messages.filter((m) => m && m.type === 'PRONOTE_FETCH_ICS'), [], 'the page script does not read the feed');
 });
 
 test('upgrade: duplicates saved by 1.4.0 (same subject and date, different type) are folded at startup', async () => {
