@@ -193,3 +193,16 @@ test('popup: every text it shows has an English and a French version', () => {
   const placeholders = [...body.matchAll(/<[^>]*\splaceholder="[^"]*"[^>]*>/g)].map((m) => m[0]);
   assert.deepEqual(placeholders.filter((tag) => !/data-i18n-placeholder="/.test(tag)), [], 'placeholders that stay in English');
 });
+
+// ---- Options page calendar ----
+
+test('calendar hour labels follow the 12h/24h setting', () => {
+  const bg = loadBackground({ now: NOW });
+  assert.equal(typeof bg.clockHourLabel, 'function', 'shared/core.js has no clockHourLabel()');
+  const labels = (format) => [0, 8, 12, 13, 24].map((h) => bg.clockHourLabel(h, format));
+  assert.deepEqual(labels('12h'), ['12 AM', '8 AM', '12 PM', '1 PM', '12 AM']);
+  assert.deepEqual(labels('24h'), ['00:00', '08:00', '12:00', '13:00', '24:00']);
+  // The week view draws its hour labels with it, from the stored preference.
+  const render = fs.readFileSync(path.join(ROOT, 'options', '15-calendar-render.js'), 'utf8');
+  assert.match(render, /t\.textContent = clockHourLabel\(h, cachedTimeFormat\);/);
+});

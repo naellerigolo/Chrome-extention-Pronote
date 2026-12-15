@@ -197,7 +197,8 @@ function renderCalendarGrid(events, weekStart) {
     t.className = 'cal-time';
     const top = ((h * 60 - CAL_DAY_START) / rangeMinutes) * 100;
     t.style.top = `${top}%`;
-    t.textContent = `${String(h).padStart(2, '0')}:00`;
+    // Follows the 12h/24h choice from onboarding and the settings page.
+    t.textContent = clockHourLabel(h, cachedTimeFormat);
     timeBody.appendChild(t);
   }
   timeCol.append(timeHeader, timeBody);

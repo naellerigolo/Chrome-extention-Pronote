@@ -164,3 +164,12 @@ function dayMonthToISO(dd, mm, year, todayISO) {
   }
   return null;
 }
+
+// Hour label for a time axis, following the 12h/24h preference: "14:00" or "2 PM".
+// 24 is the end of the day: "24:00" or "12 AM".
+function clockHourLabel(hour, timeFormat) {
+  const h = parseInt(hour, 10) || 0;
+  if (timeFormat === '24h') return `${String(h).padStart(2, '0')}:00`;
+  const h24 = ((h % 24) + 24) % 24;
+  return `${((h24 + 11) % 12) + 1} ${h24 >= 12 ? 'PM' : 'AM'}`;
+}
