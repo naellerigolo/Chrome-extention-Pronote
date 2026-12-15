@@ -1,11 +1,17 @@
 'use strict';
 // Fixes first made in a local copy of 1.4.0 in September 2026 and never pushed, ported
-// here. Every test fails on the code before these fixes (61f0c19) and passes after them.
+// here, with the popup changes that let the reminder-date fix reach the user. Every
+// test fails on the code before these fixes (61f0c19) and passes after them.
 // Synthetic data only: fake chrome APIs, no network, clock fixed at Tue 15 Dec 2026 09:00.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { loadBackground } = require('./helpers/load-background');
+const { loadPopup } = require('./helpers/load-popup');
 
+const ROOT = path.join(__dirname, '..');
 const NOW = new Date(2026, 11, 15, 9, 0, 0).getTime(); // Tuesday 15 Dec 2026, 09:00 local
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayISO = (offset) => { const d = new Date(NOW); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return ymd(d); };
@@ -99,6 +105,25 @@ test('reminders: a day that does not exist gives no date, and 29/02 waits for a 
   assert.equal(due('30/02'), null);
 });
 
+test('popup: an impossible reminder date is refused, and 29/02 is saved for the next leap year', async () => {
+  const popup = await loadPopup({ now: NOW });
+  const save = async (title, dateText) => {
+    popup.el('reminder-title').value = title;
+    popup.el('reminder-datetime').value = dateText;
+    popup.el('reminder-save').click();
+    await popup.settle();
+  };
+  await save('Impossible', '31/02');
+  assert.equal(popup.el('popup-status').textContent, 'Enter a date that exists, as DD/MM (e.g. 28/02).');
+  assert.deepEqual(plain(popup.store.local.reminders || []), [], '31/02 must not be stored');
+
+  await save('Leap day', '29/02');
+  const [saved] = plain(popup.store.local.reminders || []);
+  assert.equal(saved && saved.dueYear, 2028);
+  // The worker reads the same record to send the reminder the day before.
+  assert.equal(loadBackground({ now: NOW }).resolveReminderISO(saved), '2028-02-29');
+});
+
 // ---- Content-script network pings ----
 
 test('network pings from a PRONOTE tab leave no tab listener behind', async () => {
@@ -115,4 +140,56 @@ test('network pings from a PRONOTE tab leave no tab listener behind', async () =
   bg.runTimers();
   assert.equal(bg.tabListenerCount() - before, 0, 'listeners left after the fallback');
   assert.equal(bg.tabMessages.filter((m) => m.tabId === 7 && m.type === 'PRONOTE_FORCE_CAPTURE').length, 5);
+});
+
+// ---- Popup in French ----
+
+test('popup in French: labels, placeholders, reminder list and opening note', async () => {
+  const popup = await loadPopup({ now: NOW, sync: { language: 'fr' } });
+  const label = (key) => (popup.byKey(key) || { textContent: `(no element with data-i18n="${key}")` }).textContent;
+  assert.equal(label('remindersTitle'), 'Rappels');
+  assert.equal(label('saveReminder'), 'Enregistrer le rappel');
+  assert.equal(label('sync'), 'Synchroniser les séances');
+  assert.equal(popup.el('reset-and-rescan').textContent, '↻ Supprimer les devoirs & rescanner');
+  assert.equal(popup.el('reminder-title').placeholder, 'Titre du rappel');
+  assert.equal(popup.el('reminder-datetime').placeholder, 'JJ/MM');
+  assert.equal(popup.el('reminder-list').textContent, 'Aucun rappel pour le moment.');
+  assert.equal(popup.el('popup-status').textContent, 'La synchro Google utilise l’agenda PRONOTE Planner.');
+
+  popup.el('reminder-use-weekday').checked = true;
+  popup.el('reminder-use-weekday').dispatch('change');
+  popup.el('reminder-title').value = 'Club échecs';
+  popup.el('reminder-weekday').value = 'monday';
+  popup.el('reminder-save').click();
+  await popup.settle();
+  assert.equal(popup.el('popup-status').textContent, 'Rappel enregistré.');
+  assert.match(popup.el('reminder-list').textContent, /Club échecsLundi prochain/);
+});
+
+test('popup: every text it shows has an English and a French version', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+  const a = js.indexOf('const TRANSLATIONS = ');
+  const b = js.indexOf('let currentLang', a);
+  assert.ok(a >= 0 && b > a, 'popup.js has no TRANSLATIONS table');
+  const ctx = {};
+  vm.createContext(ctx);
+  const table = plain(vm.runInContext(`(() => { ${js.slice(a, b)}; return TRANSLATIONS; })()`, ctx));
+  assert.deepEqual(Object.keys(table.fr).sort(), Object.keys(table.en).sort(), 'the two tables have different keys');
+
+  const used = new Set([
+    ...[...html.matchAll(/data-i18n(?:-placeholder)?="([^"]+)"/g)].map((m) => m[1]),
+    ...[...js.matchAll(/\btrf?\('([^']+)'/g)].map((m) => m[1])
+  ]);
+  assert.deepEqual([...used].filter((key) => !(key in table.en)), [], 'keys used but not in the tables');
+
+  // Visible text in popup.html must sit in an element that carries data-i18n.
+  const body = html.slice(html.indexOf('<body'), html.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');
+  const untranslated = [];
+  for (const m of body.matchAll(/(<[^>]+>)([^<]*[A-Za-z][^<]*)(?=<)/g)) {
+    if (!/^<[a-z]/i.test(m[1]) || !/\sdata-i18n="/.test(m[1])) untranslated.push(m[2].trim());
+  }
+  assert.deepEqual(untranslated, [], 'text that stays in English');
+  const placeholders = [...body.matchAll(/<[^>]*\splaceholder="[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.deepEqual(placeholders.filter((tag) => !/data-i18n-placeholder="/.test(tag)), [], 'placeholders that stay in English');
 });

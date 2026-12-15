@@ -1,6 +1,6 @@
-// Values and pure helpers shared by the service worker, the options page and the
-// settings page. Each of them loads this first: background.js importScripts() it,
-// options.html and settings.html load it ahead of their own scripts.
+// Values and pure helpers shared by the service worker, the options page, the
+// settings page and the popup. Each loads this first: background.js importScripts() it,
+// options.html, settings.html and popup.html load it ahead of their own scripts.
 
 const DAY_NAMES = {
   en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],

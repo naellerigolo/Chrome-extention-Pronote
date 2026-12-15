@@ -30,31 +30,142 @@
 
   const TRANSLATIONS = {
     en: {
-      login: 'Sign in to Google Calendar',
-      sync: 'Sync Now',
-      reset: 'Reset & Rescan',
+      login: 'Sign in',
+      sync: 'Sync study sessions',
+      reset: 'Delete homework & re-scan',
       schedule: 'Open Schedule',
       openPronote: 'Open Pronote',
-      openGcal: 'Open GCal'
+      openGcal: 'Open GCal',
+      appTitle: 'PRONOTE Planner',
+      appSubtitle: 'Capture homework \u2192 build sessions \u2192 sync in 1 click.',
+      statusActive: 'Active',
+      remindersTitle: 'Reminders',
+      remindersHint: 'Create a reminder \u2014 it shows below and notifies you the day before it\u2019s due.',
+      phReminderTitle: 'Reminder title',
+      phReminderNote: 'What do you need to do?',
+      phReminderTag: 'Tag (e.g., Math Team, Chores)',
+      useWeekday: 'Use weekday (e.g., next Monday)',
+      selectWeekday: 'Select weekday',
+      nextMonday: 'Next Monday',
+      nextTuesday: 'Next Tuesday',
+      nextWednesday: 'Next Wednesday',
+      nextThursday: 'Next Thursday',
+      nextFriday: 'Next Friday',
+      nextSaturday: 'Next Saturday',
+      nextSunday: 'Next Sunday',
+      saveReminder: 'Save reminder',
+      gcalTitle: 'Google Calendar sync',
+      usesWindows: 'Uses your defined study windows',
+      windowsHint: 'Set your allowed study windows in the scheduling page so sessions never land at random times.',
+      reminderSaved: 'Reminder saved.',
+      reminderDeleted: 'Reminder deleted.',
+      resetConfirm: 'Delete all stored homework/tests and re-run the scanner?',
+      rescanSent: 'Sent re-scan\u2026',
+      phReminderDate: 'DD/MM',
+      reminderBadDate: 'Enter a date that exists, as DD/MM (e.g. 28/02).',
+      noReminders: 'No reminders yet.',
+      noDate: 'No date',
+      reminderFallback: 'Reminder',
+      deleteReminder: 'Delete reminder',
+      apiUnavailable: 'Extension APIs not available',
+      signingIn: 'Signing in...',
+      loginFailed: 'Login failed',
+      loginFailedDetail: 'Login failed: {detail}',
+      signedIn: 'Signed in successfully',
+      notPopup: 'Not running as an extension popup.',
+      syncing: 'Syncing\u2026',
+      syncStartFailed: 'Sync failed to start.',
+      syncFailedDetail: 'Sync failed: {detail}',
+      syncNoItems: 'No stored homework to sync',
+      syncNoPlan: 'No sessions to sync (no upcoming items)',
+      syncDone: 'Synced to PRONOTE Planner calendar: +{up}, removed {del}',
+      syncNoneAddedDetail: 'No events added. {detail}',
+      syncNoneAdded: 'No events added',
+      syncFailed: 'Sync failed.',
+      unknownError: 'unknown error',
+      apiError: 'API error',
+      openViaIcon: 'Open via the extension icon in Chrome.',
+      gcalCalendarNote: 'Google sync uses the PRONOTE Planner calendar.'
     },
     fr: {
-      login: 'Se connecter à Google Agenda',
-      sync: 'Synchroniser maintenant',
-      reset: 'Réinitialiser & Scanner',
+      login: 'Se connecter',
+      sync: 'Synchroniser les s\u00e9ances',
+      reset: 'Supprimer les devoirs & rescanner',
       schedule: 'Ouvrir le planning',
       openPronote: 'Ouvrir Pronote',
-      openGcal: 'Ouvrir Google Agenda'
+      openGcal: 'Ouvrir Google Agenda',
+      appTitle: 'PRONOTE Planner',
+      appSubtitle: 'Capturez les devoirs \u2192 cr\u00e9ez les s\u00e9ances \u2192 synchronisez en 1 clic.',
+      statusActive: 'Actif',
+      remindersTitle: 'Rappels',
+      remindersHint: 'Cr\u00e9ez un rappel \u2014 il appara\u00eet ci-dessous et vous pr\u00e9vient la veille de l\u2019\u00e9ch\u00e9ance.',
+      phReminderTitle: 'Titre du rappel',
+      phReminderNote: 'Que devez-vous faire ?',
+      phReminderTag: '\u00c9tiquette (ex. Club maths, T\u00e2ches)',
+      useWeekday: 'Utiliser un jour de la semaine (ex. lundi prochain)',
+      selectWeekday: 'Choisir un jour',
+      nextMonday: 'Lundi prochain',
+      nextTuesday: 'Mardi prochain',
+      nextWednesday: 'Mercredi prochain',
+      nextThursday: 'Jeudi prochain',
+      nextFriday: 'Vendredi prochain',
+      nextSaturday: 'Samedi prochain',
+      nextSunday: 'Dimanche prochain',
+      saveReminder: 'Enregistrer le rappel',
+      gcalTitle: 'Synchronisation Google Agenda',
+      usesWindows: 'Utilise vos cr\u00e9neaux d\u2019\u00e9tude d\u00e9finis',
+      windowsHint: 'D\u00e9finissez vos cr\u00e9neaux d\u2019\u00e9tude autoris\u00e9s dans la page de planification pour que les s\u00e9ances ne tombent pas au hasard.',
+      reminderSaved: 'Rappel enregistr\u00e9.',
+      reminderDeleted: 'Rappel supprim\u00e9.',
+      resetConfirm: 'Supprimer tous les devoirs/\u00e9valuations stock\u00e9s et relancer le scan ?',
+      rescanSent: 'Scan relanc\u00e9\u2026',
+      phReminderDate: 'JJ/MM',
+      reminderBadDate: 'Saisissez une date qui existe, au format JJ/MM (ex. 28/02).',
+      noReminders: 'Aucun rappel pour le moment.',
+      noDate: 'Sans date',
+      reminderFallback: 'Rappel',
+      deleteReminder: 'Supprimer le rappel',
+      apiUnavailable: 'API de l\u2019extension indisponibles',
+      signingIn: 'Connexion\u2026',
+      loginFailed: '\u00c9chec de la connexion',
+      loginFailedDetail: '\u00c9chec de la connexion : {detail}',
+      signedIn: 'Connexion r\u00e9ussie',
+      notPopup: 'Cette fen\u00eatre ne tourne pas comme popup de l\u2019extension.',
+      syncing: 'Synchronisation\u2026',
+      syncStartFailed: 'La synchronisation n\u2019a pas pu d\u00e9marrer.',
+      syncFailedDetail: '\u00c9chec de la synchronisation : {detail}',
+      syncNoItems: 'Aucun devoir enregistr\u00e9 \u00e0 synchroniser',
+      syncNoPlan: 'Aucune s\u00e9ance \u00e0 synchroniser (rien \u00e0 venir)',
+      syncDone: 'Agenda PRONOTE Planner synchronis\u00e9 : +{up}, {del} supprim\u00e9(s)',
+      syncNoneAddedDetail: 'Aucun \u00e9v\u00e9nement ajout\u00e9. {detail}',
+      syncNoneAdded: 'Aucun \u00e9v\u00e9nement ajout\u00e9',
+      syncFailed: '\u00c9chec de la synchronisation.',
+      unknownError: 'erreur inconnue',
+      apiError: 'erreur de l\u2019API',
+      openViaIcon: 'Ouvrez ce panneau avec l\u2019ic\u00f4ne de l\u2019extension dans Chrome.',
+      gcalCalendarNote: 'La synchro Google utilise l\u2019agenda PRONOTE Planner.'
     }
   };
   let currentLang = 'en';
 
+  function tr(key) {
+    const pack = TRANSLATIONS[currentLang] || TRANSLATIONS.en;
+    return pack[key] || TRANSLATIONS.en[key] || key;
+  }
+
+  // tr() with {name} placeholders filled in from vars.
+  function trf(key, vars) {
+    return tr(key).replace(/\{(\w+)\}/g, (all, name) => (vars && name in vars ? String(vars[name]) : all));
+  }
+
   function applyTranslations() {
-    const t = TRANSLATIONS[currentLang] || TRANSLATIONS['en'];
-    const btnLogin = document.getElementById('gcal-login');
-    const btnSync = document.getElementById('gcal-sync');
-    if (btnLogin) btnLogin.textContent = t.login;
-    if (btnSync) btnSync.textContent = t.sync;
-    if (resetRescanBtn) resetRescanBtn.textContent = '↻ ' + t.reset;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = tr(el.getAttribute('data-i18n'));
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      el.placeholder = tr(el.getAttribute('data-i18n-placeholder'));
+    });
+    if (resetRescanBtn) resetRescanBtn.textContent = '↻ ' + tr('reset');
     // Remove any trailing text nodes for link buttons; icons only.
     if (scheduleLinkEl && scheduleLinkEl.lastChild) scheduleLinkEl.lastChild.textContent = '';
     if (pronoteLinkEl && pronoteLinkEl.lastChild) pronoteLinkEl.lastChild.textContent = '';
@@ -89,6 +200,10 @@
     currentLang = res.language || 'en';
     applyTranslations();
     applyPopupLinks(res.popupLinks);
+    // The list and the opening note may have been drawn before the language was
+    // known; draw them again (the note only if no other message replaced it).
+    loadReminderList();
+    if (statusEl && statusEl.textContent === TRANSLATIONS.en.gcalCalendarNote) setStatus(tr('gcalCalendarNote'));
   });
 
   if (scheduleIconEl) scheduleIconEl.src = chrome.runtime.getURL('Icon/Schedule.png');
@@ -122,12 +237,14 @@
     }
     const ddmm = /^(\d{1,2})[\/](\d{1,2})$/.exec(text);
     if (!ddmm) return null;
-    const dd = parseInt(ddmm[1], 10);
-    const mm = parseInt(ddmm[2], 10);
-    if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
     const dueYear = parseInt(reminder.dueYear, 10);
     const year = Number.isFinite(dueYear) && dueYear >= 2000 ? dueYear : (new Date()).getFullYear();
-    return new Date(year, mm - 1, dd);
+    // shared/core.js: a day that doesn't exist that year (31/02) gives no date,
+    // where new Date() would quietly move it into the next month.
+    const dueISO = dayMonthToISO(ddmm[1], ddmm[2], year);
+    if (!dueISO) return null;
+    const [y, m, d] = dueISO.split('-').map((n) => parseInt(n, 10));
+    return new Date(y, m - 1, d);
   }
 
   function reminderExpired(reminder) {
@@ -159,11 +276,13 @@
   function formatReminderDue(reminder) {
     if (reminder && reminder.weekday) {
       const label = String(reminder.weekday || '').trim();
-      return label ? `Next ${label.charAt(0).toUpperCase()}${label.slice(1)}` : 'No date';
+      if (!label) return tr('noDate');
+      const day = `${label.charAt(0).toUpperCase()}${label.slice(1).toLowerCase()}`;
+      return TRANSLATIONS.en[`next${day}`] ? tr(`next${day}`) : `Next ${day}`;
     }
     const d = parseReminderDate(reminder);
-    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return 'No date';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return tr('noDate');
+    return d.toLocaleDateString(currentLang === 'fr' ? 'fr-FR' : undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
   function renderReminderList(reminders) {
@@ -182,7 +301,7 @@
     if (!arr.length) {
       const empty = document.createElement('div');
       empty.className = 'reminder-empty';
-      empty.textContent = 'No reminders yet.';
+      empty.textContent = tr('noReminders');
       reminderList.appendChild(empty);
       return;
     }
@@ -193,7 +312,7 @@
       const main = document.createElement('div');
       const title = document.createElement('div');
       title.className = 'reminder-item-title';
-      title.textContent = reminder.title || reminder.note || 'Reminder';
+      title.textContent = reminder.title || reminder.note || tr('reminderFallback');
       const meta = document.createElement('div');
       meta.className = 'reminder-item-meta';
       meta.textContent = [formatReminderDue(reminder), reminder.tag || ''].filter(Boolean).join(' • ');
@@ -208,7 +327,7 @@
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'reminder-delete';
-      del.setAttribute('aria-label', 'Delete reminder');
+      del.setAttribute('aria-label', tr('deleteReminder'));
       del.textContent = '×';
       del.addEventListener('click', () => deleteReminder(reminder.id));
 
@@ -237,7 +356,7 @@
       const next = src.filter((it) => it && it.id !== id);
       chrome.storage.local.set({ reminders: next }, () => {
         renderReminderList(next);
-        setStatus('Reminder deleted.');
+        setStatus(tr('reminderDeleted'));
       });
     });
   }
@@ -245,15 +364,10 @@
   function normalizeDueYear(dateText) {
     const ddmm = /^(\d{1,2})[\/](\d{1,2})$/.exec(String(dateText || '').trim());
     if (!ddmm) return null;
-    const dd = parseInt(ddmm[1], 10);
-    const mm = parseInt(ddmm[2], 10);
-    if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    let year = today.getFullYear();
-    const candidate = new Date(year, mm - 1, dd);
-    if (candidate < today) year += 1;
-    return year;
+    // The next time this day comes round (shared/core.js): 29/02 waits for a leap
+    // year, and a day that never exists, such as 31/04, gives null.
+    const dueISO = dayMonthToISO(ddmm[1], ddmm[2], null);
+    return dueISO ? parseInt(dueISO.slice(0, 4), 10) : null;
   }
 
   function saveReminder() {
@@ -273,6 +387,11 @@
       dateText: dateText || ''
     };
     const dueYear = normalizeDueYear(dateText);
+    if (dateText && !dueYear) {
+      // Saved as it was, a date like 31/02 would never trigger the reminder.
+      setStatus(tr('reminderBadDate'), true);
+      return;
+    }
     if (dueYear) r.dueYear = dueYear;
     if (tag) r.tag = tag;
     chrome.storage.local.get({ reminders: [] }, (res) => {
@@ -285,7 +404,7 @@
         if (reminderDateInput) reminderDateInput.value = '';
         if (reminderWeekdaySelect) reminderWeekdaySelect.value = '';
         renderReminderList(arr);
-        setStatus('Reminder saved.');
+        setStatus(tr('reminderSaved'));
       });
     });
   }
@@ -304,9 +423,9 @@
 
   resetRescanBtn?.addEventListener('click', () => {
     if (!hasChromeApis()) return;
-    if (!confirm('Delete all stored homework/tests and re-run the scanner?')) return;
+    if (!confirm(tr('resetConfirm'))) return;
     chrome.storage.local.set({ pronoteItems: [], [PLAN_OVERRIDES_KEY]: {} }, () => {
-      setStatus('Sent re-scan…');
+      setStatus(tr('rescanSent'));
       try {
         const targetUrl = popupLinks.pronote || defaultLinks.pronote;
         const sendCapture = (tabId) => {
@@ -349,28 +468,28 @@
   document.getElementById('gcal-login')?.addEventListener('click', () => {
     try {
       if (!hasChromeApis()) {
-        setStatus('Extension APIs not available', true);
+        setStatus(tr('apiUnavailable'), true);
         return;
       }
 
-      setStatus('Signing in...');
+      setStatus(tr('signingIn'));
       chrome.runtime.sendMessage({ type: 'GCAL_LOGIN' }, (res) => {
         if (chrome.runtime.lastError) {
           console.error('Login error:', chrome.runtime.lastError);
-          setStatus('Login failed', true);
+          setStatus(tr('loginFailed'), true);
           return;
         }
         if (res && res.ok) {
-          setStatus('Signed in successfully');
+          setStatus(tr('signedIn'));
         } else {
-          const detail = res && res.error ? res.error : 'unknown error';
+          const detail = res && res.error ? res.error : tr('unknownError');
           console.error('Login failed:', detail, res && res.extensionId ? `extension id: ${res.extensionId}` : '');
-          setStatus(`Login failed: ${detail}`, true);
+          setStatus(trf('loginFailedDetail', { detail }), true);
         }
       });
     } catch (e) {
       console.error('Login failed:', e);
-      setStatus('Login failed', true);
+      setStatus(tr('loginFailed'), true);
     }
   });
 
@@ -378,25 +497,26 @@
   document.getElementById('gcal-sync')?.addEventListener('click', () => {
     try {
       if (!hasChromeApis()) {
-        setStatus('Not running as an extension popup.', true);
+        setStatus(tr('notPopup'), true);
         return;
       }
-      setStatus('Syncing…');
+      setStatus(tr('syncing'));
       chrome.runtime.sendMessage({ type: 'GCAL_SYNC_NOW' }, (res) => {
-        if (chrome.runtime.lastError) { setStatus('Sync failed to start.', true); return; }
-        if (!res || !res.ok) { setStatus(`Sync failed: ${res?.error || 'unknown error'}`, true); return; }
-        if (res.reason === 'no_items') { setStatus('No stored homework to sync', true); return; }
-        if (res.reason === 'no_plan') { setStatus('No sessions to sync (no upcoming items)', true); return; }
+        if (chrome.runtime.lastError) { setStatus(tr('syncStartFailed'), true); return; }
+        if (!res || !res.ok) { setStatus(trf('syncFailedDetail', { detail: res?.error || tr('unknownError') }), true); return; }
+        if (res.reason === 'no_items') { setStatus(tr('syncNoItems'), true); return; }
+        if (res.reason === 'no_plan') { setStatus(tr('syncNoPlan'), true); return; }
         const up = res.upserted || 0;
         const del = res.deleted || 0;
-        if (up > 0 || del > 0) { setStatus(`Synced to PRONOTE Planner calendar: +${up}, removed ${del}`); return; }
-        if (res.errors && res.errors.length) { const e = res.errors[0]; setStatus(`No events added. ${e.error || 'API error'}`, true); return; }
-        setStatus('No events added', true);
+        if (up > 0 || del > 0) { setStatus(trf('syncDone', { up, del })); return; }
+        if (res.errors && res.errors.length) { const e = res.errors[0]; setStatus(trf('syncNoneAddedDetail', { detail: e.error || tr('apiError') }), true); return; }
+        setStatus(tr('syncNoneAdded'), true);
       });
-    } catch (e) { setStatus('Sync failed.', true); }
+    } catch (e) { setStatus(tr('syncFailed'), true); }
   });
 
   // Initial check
-  if (!hasChromeApis()) setStatus('Open via the extension icon in Chrome.', true);
-  else setStatus('Google sync uses the PRONOTE Planner calendar.');
+  // Redrawn in the user's language once it has loaded (see the storage read above).
+  if (!hasChromeApis()) setStatus(tr('openViaIcon'), true);
+  else setStatus(tr('gcalCalendarNote'));
 })();

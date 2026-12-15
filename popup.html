@@ -479,12 +479,12 @@
     <div class="wrapper">
       <div class="header">
         <div class="title-block">
-          <h1>PRONOTE Planner</h1>
-          <div class="subtitle">Capture homework → build sessions → sync in 1 click.</div>
+          <h1 data-i18n="appTitle">PRONOTE Planner</h1>
+          <div class="subtitle" data-i18n="appSubtitle">Capture homework → build sessions → sync in 1 click.</div>
         </div>
         <div class="pill">
           <div class="pill-dot"></div>
-          Active
+          <span data-i18n="statusActive">Active</span>
         </div>
       </div>
 
@@ -503,56 +503,57 @@
       <hr />
 
       <div class="reminder-shell">
-        <div class="group-label">Reminders</div>
-        <div class="hint">Create a reminder — it shows below and notifies you the day before it’s due.</div>
+        <div class="group-label" data-i18n="remindersTitle">Reminders</div>
+        <div class="hint" data-i18n="remindersHint">Create a reminder — it shows below and notifies you the day before it’s due.</div>
         <div class="reminder-form">
-          <input id="reminder-title" type="text" placeholder="Reminder title" />
-          <textarea id="reminder-note" placeholder="What do you need to do?"></textarea>
-          <input id="reminder-tag" type="text" placeholder="Tag (e.g., Math Team, Chores)" />
+          <input id="reminder-title" type="text" placeholder="Reminder title" data-i18n-placeholder="phReminderTitle" />
+          <textarea id="reminder-note" placeholder="What do you need to do?" data-i18n-placeholder="phReminderNote"></textarea>
+          <input id="reminder-tag" type="text" placeholder="Tag (e.g., Math Team, Chores)" data-i18n-placeholder="phReminderTag" />
           <div class="reminder-date-row">
             <label class="reminder-toggle">
               <input id="reminder-use-weekday" type="checkbox" />
-              <span>Use weekday (e.g., next Monday)</span>
+              <span data-i18n="useWeekday">Use weekday (e.g., next Monday)</span>
             </label>
             <div class="reminder-date-slot">
-              <input id="reminder-datetime" type="text" inputmode="numeric" pattern="\d{1,2}/\d{1,2}" placeholder="DD/MM" />
+              <input id="reminder-datetime" type="text" inputmode="numeric" pattern="\d{1,2}/\d{1,2}" placeholder="DD/MM" data-i18n-placeholder="phReminderDate" />
               <select id="reminder-weekday" class="hidden">
-                <option value="">Select weekday</option>
-                <option value="monday">Next Monday</option>
-                <option value="tuesday">Next Tuesday</option>
-                <option value="wednesday">Next Wednesday</option>
-                <option value="thursday">Next Thursday</option>
-                <option value="friday">Next Friday</option>
-                <option value="saturday">Next Saturday</option>
-                <option value="sunday">Next Sunday</option>
+                <option value="" data-i18n="selectWeekday">Select weekday</option>
+                <option value="monday" data-i18n="nextMonday">Next Monday</option>
+                <option value="tuesday" data-i18n="nextTuesday">Next Tuesday</option>
+                <option value="wednesday" data-i18n="nextWednesday">Next Wednesday</option>
+                <option value="thursday" data-i18n="nextThursday">Next Thursday</option>
+                <option value="friday" data-i18n="nextFriday">Next Friday</option>
+                <option value="saturday" data-i18n="nextSaturday">Next Saturday</option>
+                <option value="sunday" data-i18n="nextSunday">Next Sunday</option>
               </select>
             </div>
           </div>
-          <button id="reminder-save" class="primary full-width">Save reminder</button>
+          <button id="reminder-save" class="primary full-width" data-i18n="saveReminder">Save reminder</button>
         </div>
         <div id="reminder-list" class="reminder-list"></div>
       </div>
 
-      <div class="group-label">Google Calendar sync</div>
+      <div class="group-label" data-i18n="gcalTitle">Google Calendar sync</div>
       <div class="gcal-actions">
         <button id="gcal-login" class="secondary">
-          <span class="label">Sign in</span>
+          <span class="label" data-i18n="login">Sign in</span>
         </button>
         <button id="gcal-sync" class="primary">
-          <span class="label">Sync study sessions</span>
+          <span class="label" data-i18n="sync">Sync study sessions</span>
         </button>
       </div>
       <div class="pill-small">
         <div class="pill-small-dot"></div>
-        Uses your defined study windows
+        <span data-i18n="usesWindows">Uses your defined study windows</span>
       </div>
-      <button id="reset-and-rescan" class="ghost full-width" style="margin-top:4px;">Delete homework & re-scan</button>
+      <button id="reset-and-rescan" class="ghost full-width" style="margin-top:4px;" data-i18n="reset">Delete homework &amp; re-scan</button>
 
       <div id="popup-status" class="status"></div>
       <div class="hint">
-        Set your <strong>allowed study windows</strong> in the scheduling page so sessions never land at random times.
+        <span data-i18n="windowsHint">Set your allowed study windows in the scheduling page so sessions never land at random times.</span>
       </div>
     </div>
+    <script src="shared/core.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
