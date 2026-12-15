@@ -94,7 +94,8 @@ $calNext?.addEventListener('click', () => { calWeekStart.setDate(calWeekStart.ge
 // ---- Init ----
   initTabs();
   initSoftwareFilter();
-  loadStudyDurations();
+  // The calendar may be drawn before the clock preference arrives; draw it again.
+  loadStudyDurations(() => renderCalendar());
   syncGet({ language: 'en' }, (res) => {
     const lang = (res && res.language === 'fr') ? 'fr' : 'en';
     setLanguage(lang, false);
@@ -125,6 +126,14 @@ $calNext?.addEventListener('click', () => { calWeekStart.setDate(calWeekStart.ge
           localGet({ pronoteDeletedItems: [] }, (res) => {
             renderDeletedItems(res.pronoteDeletedItems || []);
           });
+        }
+      }
+      if (area === 'sync' && changes.timeFormat) {
+        const nextFormat = changes.timeFormat.newValue === '24h' ? '24h' : '12h';
+        if (nextFormat !== cachedTimeFormat) {
+          cachedTimeFormat = nextFormat;
+          renderCalendar();
+          refreshSchedulePanels();
         }
       }
       if (area === 'sync' && changes.language) {
