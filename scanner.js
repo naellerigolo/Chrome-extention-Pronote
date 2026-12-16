@@ -321,8 +321,16 @@
         // Known subjects and patterns
         // The stem must end the word ("Spectres…" is not SPE) and the line must not read as a sentence.
         if (!looksLikeSentence(t) && /^(SPE|SPÉ|FRANCAIS|FRANÇAIS|ANGLAIS|EPS|HISTOIRE|GEOGRAPHIE|GÉOGRAPHIE|ESPAGNOL|ARABE|NSI|PHYSIQUE|CHIMIE|LV\d)(?=$|[\s\-:(])/i.test(t)) return 'known';
-        // Headers ending with colon
-        if (/^[\p{L}\s\-]+:$/u.test(t)) return 'known';
+        // "Name:" headers. Only a catalogue name or a capitalised name counts: a description
+        // line introducing what follows ("Lire la transcription de la CO :", "Le test se
+        // compose de :") split one homework into two and became a fake subject.
+        if (/^[\p{L}\s\-]+:$/u.test(t)) {
+          const name = t.replace(/\s*:$/, '');
+          if (isKnownSubjectName(name)) return 'known';
+          const letters = (name.match(/\p{L}/gu) || []).length;
+          const upper = (name.match(/\p{Lu}/gu) || []).length;
+          if (letters && upper / letters >= 0.7) return 'known';
+        }
         return looksLikeAllCapsSubject(t) ? 'caps' : '';
       };
       // Unknown subject names are short capitalised names (several words, no leading number
@@ -679,14 +687,19 @@
         .sort((a, b) => b.key.length - a.key.length)
         .forEach((entry) => SUBJECT_PREFIXES.push(entry.key));
 
+      // Matched against the norm()ed name: "- groupe 1", " gr. 2", " grp a", " g3".
+      const SUBJECT_GROUP_SUFFIX_RE = /(?:\s+|\s*[-–—/]\s*)(?:(?:groupe|grpe|grp|gr)\.?\s*[a-z0-9]{1,2}|g\d{1,2})$/;
       function normalizeSubjectName(raw) {
         const cleaned = String(raw || '').trim().replace(/[:\s]+$/, '');
         const n = norm(cleaned);
         if (SUBJECT_MAP.has(n)) return SUBJECT_MAP.get(n);
         const nNoParen = n.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         if (SUBJECT_MAP.has(nNoParen)) return SUBJECT_MAP.get(nNoParen);
-        const match = SUBJECT_PREFIXES.find((p) => n.startsWith(p));
-        if (match && SUBJECT_MAP.has(match)) return SUBJECT_MAP.get(match);
+        // Only a class-group suffix ("- Groupe 1", "Gr 2", "G3") may be dropped. Any other
+        // extra word names a different subject: shortening "MATHEMATIQUES EXPERTES" to
+        // "MATHEMATIQUES" merged two same-day homeworks into one and lost the other.
+        const nNoGroup = nNoParen.replace(SUBJECT_GROUP_SUFFIX_RE, '').trim();
+        if (nNoGroup !== nNoParen && SUBJECT_MAP.has(nNoGroup)) return SUBJECT_MAP.get(nNoGroup);
         return cleaned;
       }
 

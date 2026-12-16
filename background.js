@@ -308,10 +308,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const tabId = sender && sender.tab && sender.tab.id;
       if (tabId != null) {
         const targetUrl = sender.tab.url || '';
+        // The listener goes away on whichever comes first: the tab finishing a load,
+        // or the 3 s fallback below. PRONOTE is a single-page app, so its tab rarely
+        // reports 'complete', and every network ping used to leave one more listener.
+        let listening = true;
+        const stopListening = () => {
+          if (!listening) return;
+          listening = false;
+          try { chrome.tabs.onUpdated.removeListener(listener); } catch (e) { warn('net-activity-unlisten', e); }
+        };
         const listener = (updatedTabId, info, tab) => {
           if (updatedTabId !== tabId) return;
           if (info.status === 'complete') {
-            chrome.tabs.onUpdated.removeListener(listener);
+            stopListening();
             setTimeout(() => {
               try {
                 chrome.tabs.sendMessage(tabId, { type: 'PRONOTE_FORCE_CAPTURE' }, () => { void chrome.runtime.lastError; });
@@ -322,6 +331,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.tabs.onUpdated.addListener(listener);
         // Fallback: if no onUpdated fires (SPA), still try after 3s
         setTimeout(() => {
+          stopListening();
           try {
             chrome.tabs.sendMessage(tabId, { type: 'PRONOTE_FORCE_CAPTURE' }, () => { void chrome.runtime.lastError; });
           } catch (e) { warn('net-activity-fallback-send', e); }
@@ -423,16 +433,8 @@ function resolveReminderISO(rem) {
     }
     const m = /^(\d{1,2})[\/](\d{1,2})$/.exec(String(rem.dateText || '').trim());
     if (!m) return null;
-    const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10);
-    if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
-    const yr = parseInt(rem.dueYear, 10);
-    let year = Number.isFinite(yr) && yr >= 2000 ? yr : (new Date()).getFullYear();
-    if (!Number.isFinite(yr) || yr < 2000) {
-      const todayISO = ymdLocal(new Date());
-      const candidateISO = `${year}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
-      if (candidateISO < todayISO) year += 1;
-    }
-    return `${year}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    // Shared with the popup, so both agree on which days exist (see shared/core.js).
+    return dayMonthToISO(m[1], m[2], rem.dueYear, ymdLocal(new Date()));
   } catch { return null; }
 }
 
@@ -826,8 +828,11 @@ function buildRecurringOccurrences(list, horizonDays = 365, language = 'en') {
     const duration = Math.max(5, parseInt(rec.duration, 10) || 60);
     const skipWeeks = Math.max(0, parseInt(rec.skipWeeks, 10) || 0);
     const startDate = new Date(startBase);
-    if (skipWeeks > 0) startDate.setDate(startDate.getDate() + skipWeeks * 7);
-    for (let i = 0; i < horizonDays; i++) {
+    const skipDays = skipWeeks * 7;
+    if (skipDays > 0) startDate.setDate(startDate.getDate() + skipDays);
+    // The horizon counts from today: skipped weeks remove the first occurrences
+    // instead of adding the same number of weeks at the far end.
+    for (let i = 0; i < horizonDays - skipDays; i++) {
       const d = new Date(startDate); d.setDate(startDate.getDate() + i);
       if (!days.includes(d.getDay())) continue;
       const iso = isoFromDate(d);
@@ -848,6 +853,45 @@ function buildRecurringOccurrences(list, horizonDays = 365, language = 'en') {
   return out;
 }
 
+// RFC 5545, section 3.1: content lines end with CRLF and are at most 75 octets long.
+// A longer line continues on the next one after CRLF and a single space. Folds fall
+// between characters, never inside a multi-byte UTF-8 character such as "é".
+function utf8Length(text) {
+  let n = 0;
+  for (const ch of String(text)) {
+    const cp = ch.codePointAt(0);
+    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+function foldICSLine(line) {
+  const text = String(line == null ? '' : line);
+  if (utf8Length(text) <= 75) return text;
+  const parts = [];
+  let chunk = '';
+  let size = 0;
+  let limit = 75;
+  for (const ch of text) {
+    const n = utf8Length(ch);
+    if (size + n > limit) {
+      parts.push(chunk);
+      chunk = ch;
+      size = n;
+      limit = 74; // a continuation line starts with the space
+    } else {
+      chunk += ch;
+      size += n;
+    }
+  }
+  if (chunk) parts.push(chunk);
+  return parts.join('\r\n ');
+}
+
+function serializeICS(lines) {
+  return lines.map(foldICSLine).join('\r\n') + '\r\n';
+}
+
 function toICS(rows, studyWindows) {
   const pad = (n) => String(n).padStart(2, '0');
   const dtStamp = new Date(); const dtStampStr = `${dtStamp.getUTCFullYear()}${pad(dtStamp.getUTCMonth() + 1)}${pad(dtStamp.getUTCDate())}T${pad(dtStamp.getUTCHours())}${pad(dtStamp.getUTCMinutes())}${pad(dtStamp.getUTCSeconds())}Z`;
@@ -864,7 +908,7 @@ function toICS(rows, studyWindows) {
     const wins = (studyWindows && studyWindows[String(weekday)] || []).map(w => ({ start: parseHM(w.start), end: parseHM(w.end) })).sort((a, b) => a.start - b.start);
     let winIdx = 0; let cursorMin = wins.length ? wins[0].start : 18 * 60;
     for (const s of sessions) {
-      const mins = parseInt(s.minutes, 10) || 0;
+      const mins = Math.max(5, parseInt(s.minutes, 10) || 30);
       if (wins.length) {
         while (winIdx < wins.length && cursorMin > wins[winIdx].end) winIdx++;
         if (winIdx >= wins.length) cursorMin = wins[wins.length - 1].end + gapMinutes; else if (cursorMin < wins[winIdx].start) cursorMin = wins[winIdx].start;
@@ -876,7 +920,7 @@ function toICS(rows, studyWindows) {
       lines.push('BEGIN:VEVENT'); lines.push(`DTSTAMP:${dtStampStr}`); lines.push(`DTSTART:${fmtLocal(start)}`); lines.push(`DTEND:${fmtLocal(end)}`); lines.push(`SUMMARY:${escText(s.title)}`); lines.push(`DESCRIPTION:${escText(s.notes || '')}`); lines.push(`UID:${uid}`); lines.push('END:VEVENT');
     }
   }
-  lines.push('END:VCALENDAR'); return lines.join('\n');
+  lines.push('END:VCALENDAR'); return serializeICS(lines);
 }
 
 function toScheduledICS(rows) {
@@ -911,7 +955,7 @@ function toScheduledICS(rows) {
     lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');
-  return lines.join('\n');
+  return serializeICS(lines);
 }
 
 // Compute non-overlapping start/end times for GCal based on study windows
@@ -931,7 +975,9 @@ function schedulePlan(rows, studyWindows, busyByDate = null) {
     let cursorMin = wins.length ? wins[0].start : 18 * 60;
     const taken = (busyByDate && busyByDate.get(date)) || [];
     for (const s of list) {
-      const mins = parseInt(s.minutes, 10) || 0;
+      // Same rule as the .ics export: a duration that isn't a number (an old backup,
+      // say) gives a 30-minute session instead of a zero-length one.
+      const mins = Math.max(5, parseInt(s.minutes, 10) || 30);
       // Each pass either fits the session or jumps past one taken slot, so this ends.
       for (let pass = 0; pass <= taken.length; pass++) {
         if (wins.length) {

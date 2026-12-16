@@ -1,6 +1,6 @@
-// Values and pure helpers shared by the service worker, the options page and the
-// settings page. Each of them loads this first: background.js importScripts() it,
-// options.html and settings.html load it ahead of their own scripts.
+// Values and pure helpers shared by the service worker, the options page, the
+// settings page and the popup. Each loads this first: background.js importScripts() it,
+// options.html, settings.html and popup.html load it ahead of their own scripts.
 
 const DAY_NAMES = {
   en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
@@ -143,4 +143,33 @@ function mergeCapturedItems(stored, captured) {
 const TEST_WORDS_RE = /\b(controles?|evaluations?|interrogations?|ds|dst|tests?|quiz|examens?|epreuves?)\b/;
 function isTestText(text) {
   return TEST_WORDS_RE.test(String(text || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase());
+}
+
+// A DD/MM reminder date as YYYY-MM-DD, or null when that day never exists (31/02,
+// 31/04). With a year, the day must exist in that year, so 29/02 only in leap years.
+// Without one, it is the next time the day comes round from todayISO: 29/02 moves to
+// the next leap year instead of becoming a date like 2027-02-29 that matches no day.
+function dayMonthToISO(dd, mm, year, todayISO) {
+  const day = parseInt(dd, 10);
+  const month = parseInt(mm, 10);
+  if (!(day >= 1 && day <= 31 && month >= 1 && month <= 12)) return null;
+  const exists = (y) => { const d = new Date(y, month - 1, day); return d.getMonth() === month - 1 && d.getDate() === day; };
+  const iso = (y) => `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const fixed = parseInt(year, 10);
+  if (Number.isFinite(fixed) && fixed >= 2000) return exists(fixed) ? iso(fixed) : null;
+  const today = todayISO || (() => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
+  // Eight years is enough to reach a leap year; a day that never exists stops here.
+  for (let y = parseInt(today.slice(0, 4), 10), guard = 0; guard <= 8; y++, guard++) {
+    if (exists(y) && iso(y) >= today) return iso(y);
+  }
+  return null;
+}
+
+// Hour label for a time axis, following the 12h/24h preference: "14:00" or "2 PM".
+// 24 is the end of the day: "24:00" or "12 AM".
+function clockHourLabel(hour, timeFormat) {
+  const h = parseInt(hour, 10) || 0;
+  if (timeFormat === '24h') return `${String(h).padStart(2, '0')}:00`;
+  const h24 = ((h % 24) + 24) % 24;
+  return `${((h24 + 11) % 12) + 1} ${h24 >= 12 ? 'PM' : 'AM'}`;
 }
