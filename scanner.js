@@ -321,8 +321,16 @@
         // Known subjects and patterns
         // The stem must end the word ("Spectres…" is not SPE) and the line must not read as a sentence.
         if (!looksLikeSentence(t) && /^(SPE|SPÉ|FRANCAIS|FRANÇAIS|ANGLAIS|EPS|HISTOIRE|GEOGRAPHIE|GÉOGRAPHIE|ESPAGNOL|ARABE|NSI|PHYSIQUE|CHIMIE|LV\d)(?=$|[\s\-:(])/i.test(t)) return 'known';
-        // Headers ending with colon
-        if (/^[\p{L}\s\-]+:$/u.test(t)) return 'known';
+        // "Name:" headers. Only a catalogue name or a capitalised name counts: a description
+        // line introducing what follows ("Lire la transcription de la CO :", "Le test se
+        // compose de :") split one homework into two and became a fake subject.
+        if (/^[\p{L}\s\-]+:$/u.test(t)) {
+          const name = t.replace(/\s*:$/, '');
+          if (isKnownSubjectName(name)) return 'known';
+          const letters = (name.match(/\p{L}/gu) || []).length;
+          const upper = (name.match(/\p{Lu}/gu) || []).length;
+          if (letters && upper / letters >= 0.7) return 'known';
+        }
         return looksLikeAllCapsSubject(t) ? 'caps' : '';
       };
       // Unknown subject names are short capitalised names (several words, no leading number

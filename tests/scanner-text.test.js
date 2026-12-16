@@ -122,3 +122,21 @@ test('Q2.11 ICS dates with parameters (;VALUE=DATE, ;TZID=) are imported; only t
   assert.deepEqual(bg.store.local.pronoteItems.map((x) => `${x.dueDate} ${x.subject}`),
     [`${TOMORROW} ANGLAIS`, '2026-12-09 ESPAGNOL', '2026-12-10 SVT']);
 });
+
+test('Q2.12 a description line ending with ":" stays in the notes instead of becoming a subject', async () => {
+  const r = await capture(homeworkPage([day('Pour demain',
+    ['ESPAGNOL LV2', 'Repaso sur la Bomba', 'Lire la transcription de la CO :', 'Cómo es la relación de Puerto Rico con Estados Unidos'],
+    ['ARABE LV3', 'Le test se compose de :', '-Compréhension écrite, expression écrite'])]), { store: fresh(), now: NOW });
+  assert.deepEqual(summary(r.stored), [
+    `${TOMORROW} ARABE LV3 [test] Le test se compose de : -Compréhension écrite, expression écrite`,
+    `${TOMORROW} ESPAGNOL LV2 [homework] Repaso sur la Bomba Lire la transcription de la CO : Cómo es la relación de Puerto Rico con Estados Unidos`]);
+});
+
+test('Q2.13 "Name:" headers still start an entry when the name is a subject', async () => {
+  const r = await capture(homeworkPage([day('Pour demain',
+    ['Français :', 'Rendre le coupon signé'],
+    ['TRAVAUX PRATIQUES :', 'Apporter la blouse'])]), { store: fresh(), now: NOW });
+  assert.deepEqual(summary(r.stored), [
+    `${TOMORROW} FRANCAIS [homework] Rendre le coupon signé`,
+    `${TOMORROW} TRAVAUX PRATIQUES [homework] Apporter la blouse`]);
+});
